@@ -1,0 +1,151 @@
+from collections import Counter
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from jinja2 import Environment, StrictUndefined, Template, TemplateError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from llmevals.provider import default_model
+from llmevals.scorers import build_scorer
+
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+
+# Current Claude models return a 400 for these, so fail at load time with a hint instead of
+# letting every case in the run error out.
+UNSUPPORTED_PARAMS = ("temperature", "top_p", "top_k")
+
+# Prompts are plain text, not HTML, so no autoescaping. StrictUndefined turns a misspelt
+# variable into an error instead of an empty string in the prompt.
+_jinja = Environment(undefined=StrictUndefined, autoescape=False)
+
+
+class SuiteError(Exception):
+    """A suite file could not be loaded. The message is written for the person running the CLI."""
+
+
+@lru_cache(maxsize=256)
+def _compile(source: str) -> Template:
+    return _jinja.from_string(source)
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Variant(_Strict):
+    name: str
+    template: str
+    system: str | None = None
+
+    @field_validator("template", "system")
+    @classmethod
+    def _must_compile(cls, source: str | None) -> str | None:
+        if source is not None:
+            try:
+                _compile(source)
+            except TemplateError as exc:
+                raise ValueError(f"template syntax error: {exc}") from exc
+        return source
+
+    def render(self, variables: dict[str, Any]) -> tuple[str | None, str]:
+        system = _compile(self.system).render(variables) if self.system else None
+        return system, _compile(self.template).render(variables)
+
+
+class Case(_Strict):
+    id: str
+    vars: dict[str, Any] = Field(default_factory=dict)
+    expected: Any = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class ScorerSpec(_Strict):
+    type: str
+    name: str | None = None
+    pass_at: float | None = Field(default=None, ge=0, le=1)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def label(self) -> str:
+        return self.name or self.type
+
+
+class Suite(_Strict):
+    name: str
+    description: str = ""
+    model: str | None = None
+    effort: Effort = "medium"
+    max_tokens: int = Field(default=4096, gt=0)
+    threshold: float = Field(default=0.8, ge=0, le=1)
+    variants: list[Variant] = Field(min_length=1)
+    cases: list[Case] = Field(min_length=1)
+    scorers: list[ScorerSpec] = Field(min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_sampling_params(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            present = [key for key in UNSUPPORTED_PARAMS if key in data]
+            if present:
+                raise ValueError(
+                    f"{', '.join(present)} cannot be set on current Claude models; "
+                    "use 'effort' to trade quality for speed and cost"
+                )
+        return data
+
+    @model_validator(mode="after")
+    def _cross_checks(self) -> "Suite":
+        for what, names in (
+            ("variant name", [v.name for v in self.variants]),
+            ("case id", [c.id for c in self.cases]),
+            ("scorer name", [s.label for s in self.scorers]),
+        ):
+            dupes = sorted(n for n, count in Counter(names).items() if count > 1)
+            if dupes:
+                raise ValueError(f"duplicate {what}(s): {', '.join(dupes)}")
+
+        # Render everything once so a typo in a template variable surfaces now, not mid-run.
+        for variant in self.variants:
+            for case in self.cases:
+                try:
+                    variant.render(case.vars)
+                except TemplateError as exc:
+                    raise ValueError(f"variant '{variant.name}', case '{case.id}': {exc}") from exc
+
+        for spec in self.scorers:
+            scorer = build_scorer(spec.type, spec.params)
+            if scorer.requires_expected:
+                missing = [c.id for c in self.cases if c.expected is None]
+                if missing:
+                    raise ValueError(
+                        f"scorer '{spec.label}' needs 'expected' on every case; "
+                        f"missing on: {', '.join(missing)}"
+                    )
+        return self
+
+    def resolve_model(self, override: str | None = None) -> str:
+        return override or self.model or default_model()
+
+
+def load_suite(path: str | Path) -> Suite:
+    path = Path(path)
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise SuiteError(f"cannot read {path}: {exc.strerror}") from exc
+    except yaml.YAMLError as exc:
+        raise SuiteError(f"{path}: invalid YAML\n{exc}") from exc
+    if not isinstance(data, dict):
+        raise SuiteError(f"{path}: expected a mapping at the top level")
+
+    try:
+        return Suite.model_validate(data)
+    except ValidationError as exc:
+        lines = [f"{path}: invalid suite"]
+        for error in exc.errors():
+            location = ".".join(str(part) for part in error["loc"]) or "suite"
+            message = error["msg"].removeprefix("Value error, ")
+            lines.append(f"  - {location}: {message}")
+        raise SuiteError("\n".join(lines)) from None

@@ -1,0 +1,99 @@
+from pathlib import Path
+
+import pytest
+from conftest import make_suite
+
+from llmevals.config import SuiteError, Variant, load_suite
+
+SUITES_DIR = Path(__file__).parent.parent / "suites"
+
+VALID = """
+name: demo
+effort: low
+variants:
+  - name: v1
+    system: You answer in {{ language }}.
+    template: "Translate: {{ text }}"
+cases:
+  - id: hello
+    vars: {language: French, text: hello}
+    expected: bonjour
+scorers:
+  - type: exact_match
+"""
+
+
+@pytest.mark.parametrize("path", sorted(SUITES_DIR.glob("*.yaml")), ids=lambda p: p.stem)
+def test_example_suites_load(path):
+    suite = load_suite(path)
+    assert 10 <= len(suite.cases) <= 20
+    assert len(suite.variants) >= 2
+
+
+def test_valid_suite_defaults_and_rendering(write_yaml):
+    suite = load_suite(write_yaml(VALID))
+    assert (suite.max_tokens, suite.threshold, suite.effort) == (4096, 0.8, "low")
+    assert suite.variants[0].render(suite.cases[0].vars) == (
+        "You answer in French.",
+        "Translate: hello",
+    )
+
+
+def test_model_resolution_order(monkeypatch):
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    assert make_suite().resolve_model() == "claude-opus-5-5"
+    monkeypatch.setenv("LLM_MODEL", "claude-haiku-5-5")
+    assert make_suite().resolve_model() == "claude-haiku-5-5"
+    assert make_suite(model="claude-sonnet-5-5").resolve_model() == "claude-sonnet-5-5"
+    assert make_suite(model="claude-sonnet-5-5").resolve_model("x") == "x"
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("temperature: 0.2\n", "temperature cannot be set"),
+        ("top_k: 5\n", "top_k cannot be set"),
+        ("effort: extreme\n", "effort: Input should be"),
+        ("threshold: 1.5\n", "threshold: Input should be less than or equal to 1"),
+        ("retries: 3\n", "retries: Extra inputs are not permitted"),
+    ],
+)
+def test_invalid_top_level_fields(write_yaml, change, message):
+    with pytest.raises(SuiteError, match=message):
+        load_suite(write_yaml(VALID.replace("effort: low\n", change)))
+
+
+def test_undefined_template_variable_names_variant_and_case(write_yaml):
+    with pytest.raises(SuiteError, match="variant 'v1', case 'hello': 'text2' is undefined"):
+        load_suite(write_yaml(VALID.replace("{{ text }}", "{{ text2 }}")))
+
+
+def test_template_syntax_error(write_yaml):
+    with pytest.raises(SuiteError, match="template syntax error"):
+        load_suite(write_yaml(VALID.replace("{{ text }}", "{{ text ")))
+
+
+def test_duplicate_case_ids():
+    cases = [{"id": "a", "expected": "1"}, {"id": "a", "expected": "2"}]
+    with pytest.raises(ValueError, match="duplicate case id"):
+        make_suite(cases=cases, variants=[{"name": "v", "template": "x"}])
+
+
+def test_scorer_problems_are_load_errors(write_yaml):
+    with pytest.raises(SuiteError, match="unknown scorer 'fuzzy'"):
+        load_suite(write_yaml(VALID.replace("type: exact_match", "type: fuzzy")))
+    with pytest.raises(SuiteError, match="needs 'expected' on every case; missing on: hello"):
+        load_suite(write_yaml(VALID.replace("    expected: bonjour\n", "")))
+
+
+def test_unreadable_or_malformed_files(write_yaml, tmp_path):
+    with pytest.raises(SuiteError, match="cannot read"):
+        load_suite(tmp_path / "missing.yaml")
+    with pytest.raises(SuiteError, match="invalid YAML"):
+        load_suite(write_yaml("name: [unclosed"))
+    with pytest.raises(SuiteError, match="mapping at the top level"):
+        load_suite(write_yaml("- just\n- a list\n"))
+
+
+def test_variant_without_system_prompt():
+    assert Variant(name="v", template="{{ x }}!").render({"x": "hi"}) == (None, "hi!")

@@ -1,0 +1,186 @@
+name: internal-summaries
+description: >-
+  Summarise short internal documents in at most three sentences. Graded by an LLM judge
+  against reference key points, plus a cheap check for chatty preambles.
+effort: medium
+max_tokens: 4096
+threshold: 0.7
+
+variants:
+  - name: plain
+    template: |
+      Summarise the following text in two or three sentences.
+
+      {{ text }}
+
+  - name: manager_brief
+    system: >-
+      You write briefings for busy engineering managers. Lead with the decision or the impact,
+      keep concrete numbers and dates, and never add a preamble.
+    template: |
+      Summarise this in at most three sentences:
+
+      <document>
+      {{ text }}
+      </document>
+
+scorers:
+  - type: not_contains
+    name: no_preamble
+    params:
+      values: ["here is a summary", "here's a summary", "this text", "the text describes"]
+  - type: llm_judge
+    name: judge
+    pass_at: 0.75
+    params:
+      effort: low
+      rubric: |
+        The response is a summary of the task input `text`, and the reference lists its key points.
+        - Faithful: every claim is supported by the source; no invented numbers, dates or causes.
+        - Complete: covers the key points in the reference. Minor wording differences are fine.
+        - Concise: at most three sentences, no preamble or closing remarks.
+        Score 5 if all three hold. Take off one point per missing key point and two points for
+        any invented or wrong detail. A summary longer than three sentences cannot score above 3.
+
+cases:
+  - id: orders-db-disk
+    tags: [incident]
+    vars:
+      text: >-
+        At 02:10 UTC on Tuesday the primary database for the orders service ran out of disk
+        space after a log-rotation job failed silently. Writes failed for 47 minutes; reads kept
+        working from the replica. On-call engineers freed space by deleting old snapshots and
+        restarted the job. No orders were lost because the checkout queue retried the failed
+        writes once the database recovered. Follow-ups: alert at 80% disk usage instead of 95%,
+        and make the rotation job page someone when it fails.
+    expected: >-
+      Orders DB filled its disk after log rotation failed silently; writes were down for 47
+      minutes while reads worked; no orders lost thanks to queue retries; follow-ups are an
+      earlier disk alert and paging on rotation failure.
+
+  - id: app-release
+    tags: [release]
+    vars:
+      text: >-
+        Version 3.4 of the mobile app adds offline mode for saved lists, so items can be viewed
+        and edited without a connection and sync once the device is back online. Search is about
+        twice as fast on older Android phones. We removed the legacy "classic" theme, which fewer
+        than 1% of users had turned on. Push notification settings moved from the profile page
+        to a new Notifications tab. Known issue: photos attached while offline only upload after
+        the app is reopened.
+    expected: >-
+      Offline mode for saved lists with later sync; faster search on older Android; classic
+      theme removed; notification settings moved to a new tab; known issue with photos attached
+      offline.
+
+  - id: trial-length-test
+    tags: [meeting]
+    vars:
+      text: >-
+        The pricing working group met on Thursday. Finance showed that 60% of trial users who
+        converted did so in the last two days of the 14-day trial. The group agreed to test a
+        7-day trial for new UK sign-ups only, starting next month, measuring conversion and
+        refund rates. Marketing pointed out that some landing pages promise 14 days; they will be
+        updated before the test starts. A decision on other regions will wait for four weeks of
+        data.
+    expected: >-
+      Most conversions happen at the end of the trial; a 7-day trial will be tested for new UK
+      sign-ups from next month, judged on conversion and refunds; landing pages updated first;
+      other regions decided after four weeks of data.
+
+  - id: remote-abroad-policy
+    tags: [policy]
+    vars:
+      text: >-
+        From 1 March, employees can work remotely from another country for up to 20 working days
+        per calendar year, as long as their manager approves at least two weeks in advance. Longer
+        stays need a tax review by the People team, which can take up to a month. Employees must
+        still work their contracted hours in their home time zone unless their manager agrees
+        otherwise. Countries under travel sanctions are excluded.
+    expected: >-
+      From 1 March, up to 20 working days a year abroad with manager approval two weeks ahead;
+      longer stays need a tax review of up to a month; home time zone hours unless agreed;
+      sanctioned countries excluded.
+
+  - id: onboarding-experiment
+    tags: [research]
+    vars:
+      text: >-
+        We compared two onboarding flows across 3,200 new users over six weeks. Users shown a
+        short interactive tutorial completed their first project 41% of the time, against 33% for
+        users who saw a static checklist. However, the tutorial group was 9% more likely to skip
+        the optional team-invite step. Retention after 30 days was not significantly different.
+        We recommend shipping the tutorial and redesigning the team-invite prompt.
+    expected: >-
+      The interactive tutorial raised first-project completion (41% vs 33%) but more users
+      skipped team invites; 30-day retention unchanged; recommendation is to ship the tutorial
+      and redesign the invite prompt.
+
+  - id: feedback-digest
+    tags: [support]
+    vars:
+      text: >-
+        This month's support feedback had three themes. Customers on annual plans want to change
+        their billing contact without opening a ticket. Several agencies asked for a way to give
+        clients read-only access to individual projects. Complaints about slow PDF exports fell
+        from 52 mentions to 6 after the October fix. Overall satisfaction rose from 4.1 to 4.3 out
+        of 5.
+    expected: >-
+      Requests for self-serve billing contact changes and read-only client access for agencies;
+      PDF export complaints fell from 52 to 6 after the fix; satisfaction up from 4.1 to 4.3.
+
+  - id: payroll-switch
+    tags: [policy]
+    vars:
+      text: >-
+        The company is moving its payroll provider from Paywise to Ledgerly on 1 July. Nobody
+        needs to do anything for the June pay run. In the first week of July everyone will get
+        an invitation to set up a Ledgerly account, which must be done by 20 July to be paid on
+        time. Old payslips stay available in Paywise until the end of the year and should be
+        downloaded before then if needed.
+    expected: >-
+      Payroll moves to Ledgerly on 1 July; nothing to do for June; set up the Ledgerly account by
+      20 July to be paid on time; download old payslips from Paywise before year end.
+
+  - id: bridge-closure
+    tags: [notice]
+    vars:
+      text: >-
+        The council will close Mill Lane bridge to vehicles from 5 to 23 August for resurfacing.
+        Pedestrians and cyclists can still cross, except on the nights of 12 and 13 August when
+        the bridge is fully closed from 8pm to 6am. A signed diversion via Station Road will add
+        about ten minutes to most journeys. Bus route 14 will follow the diversion and skip the
+        Mill Lane stop.
+    expected: >-
+      Mill Lane bridge closed to vehicles 5-23 August for resurfacing; pedestrians and cyclists
+      can cross except overnight on 12-13 August; diversion via Station Road adds about ten
+      minutes; bus 14 diverted and skips the Mill Lane stop.
+
+  - id: managed-queue-adr
+    tags: [decision]
+    vars:
+      text: >-
+        We decided to replace our self-hosted message broker with a managed queue service. Over
+        the past year the broker caused four incidents, and keeping it patched takes about two
+        engineer-days a month. The managed service costs roughly $1,100 more per month at current
+        volume, but removes that maintenance and has built-in dead-letter queues. The main risk
+        is vendor lock-in, so all producers and consumers will go through our existing internal
+        queue interface. Migration is planned over two sprints.
+    expected: >-
+      Replacing the self-hosted broker with a managed queue because of four incidents and two
+      engineer-days a month of upkeep; about $1,100/month more but no maintenance and built-in
+      dead-letter queues; lock-in limited by the internal queue interface; two-sprint migration.
+
+  - id: kettle-hinge
+    tags: [notice]
+    vars:
+      text: >-
+        Some Model K kettles sold between 2 and 16 May may have a faulty lid hinge that can let
+        the lid open while pouring. No injuries have been reported. Customers can check the batch
+        code on the base: codes starting with K24-05 are affected. Affected customers should stop
+        using the kettle and request a free replacement on the website, which will ship within
+        ten working days. Kettles from other batches are not affected.
+    expected: >-
+      Model K kettles sold 2-16 May with batch codes starting K24-05 may have a faulty lid hinge;
+      no injuries; stop using them and request a free replacement online, shipped within ten
+      working days; other batches are fine.

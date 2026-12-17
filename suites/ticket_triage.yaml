@@ -1,0 +1,173 @@
+name: ticket-triage
+description: Classify support tickets into a category and priority, returned as JSON.
+effort: low
+max_tokens: 2048
+threshold: 0.8
+
+variants:
+  - name: minimal
+    template: |
+      Classify this support ticket. Reply with JSON only, in the form
+      {"category": "...", "priority": "..."}.
+
+      Categories: billing, technical, account_access, feature_request, other
+      Priorities: low, medium, high, urgent
+
+      Ticket:
+      {{ ticket }}
+
+  - name: with_rubric
+    system: |
+      You triage inbound support tickets for a B2B analytics product. You reply with a single
+      JSON object and nothing else.
+    template: |
+      Classify the ticket below.
+
+      Categories:
+      - billing: charges, invoices, refunds, plan changes, cancellations
+      - technical: errors, outages, slowness, bugs, data problems
+      - account_access: logins, passwords, 2FA, SSO, suspicious access
+      - feature_request: something the product does not do yet
+      - other: anything else
+
+      Priorities:
+      - urgent: security incident, data loss, or an outage affecting many customers
+      - high: one customer blocked from core work, or charged incorrectly
+      - medium: degraded but has a workaround, or an account change with a deadline
+      - low: questions, cosmetic issues, feature requests, admin requests
+
+      Return {"category": "<category>", "priority": "<priority>"}.
+
+      <ticket>
+      {{ ticket }}
+      </ticket>
+
+scorers:
+  - type: json_schema
+    name: schema
+    params:
+      schema:
+        type: object
+        properties:
+          category:
+            enum: [billing, technical, account_access, feature_request, other]
+          priority:
+            enum: [low, medium, high, urgent]
+        required: [category, priority]
+        additionalProperties: false
+  - type: json_fields
+    name: category
+    params:
+      fields: [category]
+  - type: json_fields
+    name: priority
+    params:
+      fields: [priority]
+
+cases:
+  - id: eu-outage
+    tags: [outage]
+    vars:
+      ticket: >-
+        Your EU region looks down. We get 502s on every dashboard and three other companies
+        in our partner Slack are seeing the same thing since about 09:00.
+    expected: {category: technical, priority: urgent}
+
+  - id: double-charge
+    vars:
+      ticket: I was charged twice for the March invoice, two separate $49 charges on my card.
+    expected: {category: billing, priority: high}
+
+  - id: invoice-currency
+    vars:
+      ticket: How do I change the currency shown on our invoices?
+    expected: {category: billing, priority: low}
+
+  - id: parquet-export
+    vars:
+      ticket: It would be great if exports supported Parquet as well as CSV.
+    expected: {category: feature_request, priority: low}
+
+  - id: reset-email-missing
+    tags: [login]
+    vars:
+      ticket: >-
+        I reset my password but the reset email never arrives. I've checked spam. I can't
+        log in at all and I have reports due today.
+    expected: {category: account_access, priority: high}
+
+  - id: datepicker-overlap
+    vars:
+      ticket: >-
+        On small laptop screens the date picker covers the Save button. I can still reach it
+        if I scroll, it's just annoying.
+    expected: {category: technical, priority: low}
+
+  - id: sso-changed
+    tags: [security]
+    vars:
+      ticket: >-
+        Someone logged into our admin account from an IP in another country and changed our
+        SSO settings. Nobody on our team did this.
+    expected: {category: account_access, priority: urgent}
+
+  - id: large-csv-timeout
+    vars:
+      ticket: >-
+        CSV imports over 50MB time out. Smaller files work, so we are splitting them up for now.
+    expected: {category: technical, priority: medium}
+
+  - id: tax-form
+    vars:
+      ticket: Could you send us a W-9 for our vendor onboarding paperwork?
+    expected: {category: billing, priority: low}
+
+  - id: cancel-at-renewal
+    vars:
+      ticket: >-
+        Please cancel our subscription at the end of the current term on the 30th. We're
+        moving to another tool.
+    expected: {category: billing, priority: medium}
+
+  - id: api-401-after-rotation
+    tags: [api]
+    vars:
+      ticket: >-
+        Since we rotated our API key this morning every request returns 401, even with the
+        new key. Our nightly sync into the warehouse is completely stuck.
+    expected: {category: technical, priority: high}
+
+  - id: journalist
+    vars:
+      ticket: >-
+        Hi, I'm writing a piece on analytics tools for small businesses and would love to
+        interview someone from your product team.
+    expected: {category: other, priority: low}
+
+  - id: deleted-project
+    tags: [data-loss]
+    vars:
+      ticket: >-
+        We deleted a project by mistake an hour ago and it had six months of reports in it.
+        Can it be restored from a backup? We need it for an audit tomorrow.
+    expected: {category: technical, priority: urgent}
+
+  - id: invoice-address
+    vars:
+      ticket: >-
+        Our invoices still show our old address. Please use 12 Harbour Road, Leeds on future
+        invoices.
+    expected: {category: billing, priority: low}
+
+  - id: 2fa-one-user
+    tags: [login]
+    vars:
+      ticket: >-
+        My authenticator codes are rejected every time, but colleagues can log in fine. I've
+        already synced my phone's clock. I'm locked out of my account.
+    expected: {category: account_access, priority: high}
+
+  - id: email-typo
+    vars:
+      ticket: The subject line of the weekly summary email says "Weekyl" instead of "Weekly".
+    expected: {category: technical, priority: low}

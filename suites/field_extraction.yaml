@@ -1,0 +1,202 @@
+name: refund-email-extraction
+description: Pull structured fields out of short customer emails about orders and refunds.
+effort: low
+max_tokens: 2048
+threshold: 0.75
+
+variants:
+  - name: instructions
+    template: |
+      Extract these fields from the customer email and reply with a JSON object only:
+
+      - customer_name: the customer's name as written, or null
+      - email: the customer's email address, or null
+      - order_id: the order reference, or null
+      - refund_amount: the amount of money the customer wants refunded, as a number, or null
+      - refund_requested: true if the customer is asking for a refund, otherwise false
+
+      Use null for anything the email does not state. Do not guess names from email addresses.
+
+      Email:
+      {{ email }}
+
+  - name: few_shot
+    system: You extract fields from customer emails. Reply with one JSON object and no prose.
+    template: |
+      Fields: customer_name, email, order_id, refund_amount (number), refund_requested (boolean).
+      Use null when a field is not stated. Do not guess names from email addresses.
+
+      Example email:
+      Hey, Jo Park here. ORD-10001 never showed up, can I get my $25 back? jo@example.com
+
+      Example output:
+      {"customer_name": "Jo Park", "email": "jo@example.com", "order_id": "ORD-10001", "refund_amount": 25, "refund_requested": true}
+
+      Email:
+      {{ email }}
+
+      Output:
+
+scorers:
+  - type: json_valid
+    name: valid_json
+  - type: json_schema
+    name: schema
+    params:
+      schema:
+        type: object
+        properties:
+          customer_name: {type: [string, "null"]}
+          email: {type: [string, "null"]}
+          order_id: {type: [string, "null"]}
+          refund_amount: {type: [number, "null"]}
+          refund_requested: {type: boolean}
+        required: [customer_name, email, order_id, refund_amount, refund_requested]
+        additionalProperties: false
+  - type: json_fields
+    name: fields
+
+cases:
+  - id: cracked-screen
+    vars:
+      email: >-
+        Hi, this is Priya Raman. Order ORD-20931 arrived with a cracked screen. I'd like a
+        refund of the full $129.00 please. You can reach me at priya.raman@example.com.
+    expected:
+      customer_name: Priya Raman
+      email: priya.raman@example.com
+      order_id: ORD-20931
+      refund_amount: 129
+      refund_requested: true
+
+  - id: shipping-question
+    vars:
+      email: >-
+        Hello, Tomasz here (tomasz.k@example.org). Just checking when order ORD-11873 will
+        ship? No rush.
+    expected:
+      customer_name: Tomasz
+      email: tomasz.k@example.org
+      order_id: ORD-11873
+      refund_amount: null
+      refund_requested: false
+
+  - id: cancelled-plan
+    vars:
+      email: >-
+        My name is Grace O'Neill and I was billed 89.50 for a plan I cancelled last month.
+        Please refund it. Sent from my phone
+    expected:
+      customer_name: Grace O'Neill
+      email: null
+      order_id: null
+      refund_amount: 89.5
+      refund_requested: true
+
+  - id: exchange-not-refund
+    vars:
+      email: >-
+        Order ORD-55102: the wrong colour was delivered. Happy to exchange it rather than get
+        a refund. Thanks, Daniel Mensah
+    expected:
+      customer_name: Daniel Mensah
+      email: null
+      order_id: ORD-55102
+      refund_amount: null
+      refund_requested: false
+
+  - id: lowercase-no-name
+    tags: [hard]
+    vars:
+      email: hi, i want my money back for ord-77310, it was 15.99. sam.lee@example.net
+    expected:
+      customer_name: null
+      email: sam.lee@example.net
+      order_id: ORD-77310
+      refund_amount: 15.99
+      refund_requested: true
+
+  - id: on-behalf-of-parent
+    tags: [hard]
+    vars:
+      email: >-
+        Dear support, I'm writing for my father, Henryk Nowak, whose order ORD-40128 for
+        240 EUR never arrived. He would like a refund. My email is a.nowak@example.com.
+    expected:
+      customer_name: Henryk Nowak
+      email: a.nowak@example.com
+      order_id: ORD-40128
+      refund_amount: 240
+      refund_requested: true
+
+  - id: warranty-question
+    vars:
+      email: >-
+        Can you confirm whether order ORD-90001 included the extended warranty?
+        Fatima Zahra (fz@example.com)
+    expected:
+      customer_name: Fatima Zahra
+      email: fz@example.com
+      order_id: ORD-90001
+      refund_amount: null
+      refund_requested: false
+
+  - id: triple-charge
+    tags: [hard]
+    vars:
+      email: >-
+        I've been charged $12 three times this month, $36 in total. Please refund the two
+        extra charges. Kenji Watanabe, kenji@example.jp
+    expected:
+      customer_name: Kenji Watanabe
+      email: kenji@example.jp
+      order_id: null
+      refund_amount: 24
+      refund_requested: true
+
+  - id: thank-you-note
+    vars:
+      email: Love the product! No problems at all, just wanted to say thanks. Maria
+    expected:
+      customer_name: Maria
+      email: null
+      order_id: null
+      refund_amount: null
+      refund_requested: false
+
+  - id: bulk-order
+    vars:
+      email: >-
+        Refund request: ORD-31415, $3,450.00 (bulk order, 30 units). Contact
+        procurement@example.com, attn. Luis Ortega.
+    expected:
+      customer_name: Luis Ortega
+      email: procurement@example.com
+      order_id: ORD-31415
+      refund_amount: 3450
+      refund_requested: true
+
+  - id: do-not-refund
+    tags: [hard]
+    vars:
+      email: >-
+        Please don't refund order ORD-62007, my colleague asked for that by mistake. Keep it
+        active. Thanks, Aisha Bello
+    expected:
+      customer_name: Aisha Bello
+      email: null
+      order_id: ORD-62007
+      refund_amount: null
+      refund_requested: false
+
+  - id: partial-refund
+    vars:
+      email: >-
+        This is Chen Wei, order number ORD-88812. The parcel was damaged, so I'd like a refund
+        for the damaged item only, which was 19.95.
+    expected:
+      customer_name: Chen Wei
+      email: null
+      order_id: ORD-88812
+      refund_amount: 19.95
+      refund_requested: true

@@ -1,0 +1,134 @@
+name: math-word-problems
+description: Short arithmetic word problems with a single numeric answer.
+effort: medium
+max_tokens: 4096
+threshold: 0.9
+
+variants:
+  - name: answer_only
+    template: |
+      {{ problem }}
+
+      Reply with the final number only: no units, no currency symbols, no working.
+
+  - name: show_work
+    template: |
+      {{ problem }}
+
+      Work through the problem briefly, then finish with a final line of the form
+      "Answer: <number>" with no units after the number.
+
+scorers:
+  - type: numeric
+    params:
+      tolerance: 0.01
+
+cases:
+  - id: muffin-change
+    vars:
+      problem: >-
+        A bakery sells muffins for $2.75 each. Leila buys 6 muffins and pays with a $20 note.
+        How much change does she get, in dollars?
+    expected: 3.50
+
+  - id: train-minutes
+    vars:
+      problem: A train leaves at 14:20 and arrives at 17:05. How many minutes does the journey take?
+    expected: 165
+
+  - id: fence-cost
+    vars:
+      problem: >-
+        A garden is 12 m long and 7.5 m wide. Fencing costs $18 per metre. How much does it cost
+        to fence the whole perimeter?
+    expected: 702
+
+  - id: driven-to-school
+    vars:
+      problem: >-
+        A school has 480 students. 35% walk to school, a quarter take the bus and the rest are
+        driven. How many students are driven?
+    expected: 192
+
+  - id: rice-scaling
+    vars:
+      problem: A recipe for 4 people uses 300 g of rice. How many grams are needed for 10 people?
+    expected: 750
+
+  - id: original-price
+    tags: [reverse-percent]
+    vars:
+      problem: A phone costs $640 after a 20% discount. What was the original price in dollars?
+    expected: 800
+
+  - id: split-bill
+    vars:
+      problem: >-
+        Three friends split a $96.60 restaurant bill evenly, and each also leaves a $4 tip.
+        How much does each friend pay in total, in dollars?
+    expected: 36.20
+
+  - id: tank-fill
+    vars:
+      problem: >-
+        A tank holds 2,400 litres and is 15% full. A pump adds 120 litres per minute. How many
+        minutes until the tank is completely full?
+    expected: 17
+
+  - id: average-speed
+    tags: [trap]
+    vars:
+      problem: >-
+        A cyclist rides 18 km at 12 km/h and then 30 km at 20 km/h. What is her average speed
+        for the whole trip, in km/h?
+    expected: 16
+
+  - id: pens-left
+    vars:
+      problem: >-
+        A shop orders 7 boxes of pens with 36 pens in each box and sells 189 pens. How many pens
+        are left?
+    expected: 63
+
+  - id: ages
+    tags: [algebra]
+    vars:
+      problem: >-
+        Sara is four times as old as her son. In 20 years she will be twice as old as him. How
+        old is Sara now?
+    expected: 40
+
+  - id: rectangle-area
+    tags: [algebra]
+    vars:
+      problem: >-
+        A rectangle's length is three times its width and its perimeter is 64 cm. What is its
+        area in square centimetres?
+    expected: 192
+
+  - id: compound-interest
+    vars:
+      problem: >-
+        $5,000 is invested at 4% interest per year, compounded annually. What is it worth after
+        2 years, in dollars?
+    expected: 5408
+
+  - id: printer-seconds
+    vars:
+      problem: A printer prints 45 pages per minute. How many seconds does it take to print 300 pages?
+    expected: 400
+
+  - id: mean-temperature
+    tags: [negatives]
+    vars:
+      problem: >-
+        The midday temperatures over five days were -3, 2, 5, -1 and 4 degrees Celsius. What was
+        the mean temperature?
+    expected: 1.4
+
+  - id: fuel-cost
+    vars:
+      problem: >-
+        A car uses 6.5 litres of fuel per 100 km and fuel costs $1.80 per litre. How much does
+        the fuel cost for a 450 km trip, in dollars?
+    expected: 52.65
