@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ meta.suite }} - {{ meta.run_id }}</title>
+<style>
+  body { font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1d232b;
+         max-width: 1100px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+  h2 { font-size: 1.15rem; margin-top: 2rem; }
+  .meta { color: #5b6470; }
+  code, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
+  table { border-collapse: collapse; width: 100%; margin-top: .75rem; }
+  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #e3e6ea; }
+  th { background: #f5f6f8; font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .gate { display: inline-block; padding: .3rem .7rem; border-radius: 4px; font-weight: 600; }
+  .gate.pass { background: #e3f4e8; color: #1b6b35; }
+  .gate.fail { background: #fbe5e5; color: #a12020; }
+  .bar { background: #e3e6ea; border-radius: 3px; height: 6px; width: 120px; margin-top: 3px; }
+  .bar span { display: block; height: 100%; background: #3a7bd5; border-radius: 3px; }
+  details { border: 1px solid #e3e6ea; border-radius: 4px; margin: .5rem 0; padding: .5rem .75rem; }
+  summary { cursor: pointer; }
+  pre { background: #f5f6f8; padding: .6rem; white-space: pre-wrap; word-break: break-word;
+        max-height: 320px; overflow: auto; }
+  .bad { color: #a12020; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+</style>
+</head>
+<body>
+<h1>{{ meta.suite }}</h1>
+<p class="meta">
+  Run <code>{{ meta.run_id }}</code> &middot; model <code>{{ meta.model }}</code> &middot;
+  provider <code>{{ meta.provider }}</code> &middot; effort <code>{{ meta.effort }}</code> &middot;
+  started {{ meta.started_at.strftime("%Y-%m-%d %H:%M:%S") }} &middot; {{ "%.1f"|format(meta.duration_s) }}s
+</p>
+<p class="gate {{ 'fail' if gate_failed else 'pass' }}">{{ gate }}</p>
+
+<h2>Variants</h2>
+<table>
+  <thead>
+    <tr>
+      <th>Variant</th><th>Pass rate</th>
+      {% for name in meta.scorers %}<th>{{ name }}</th>{% endfor %}
+      <th>Errors</th><th>Refusals</th><th>p50 ms</th><th>p95 ms</th>
+      <th>Tokens in / out</th><th>Est. cost</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for s in summaries %}
+    <tr>
+      <td><strong>{{ s.variant }}</strong></td>
+      <td>
+        {{ s.pass_rate|pct }} ({{ s.passed }}/{{ s.total }})
+        <div class="bar"><span style="width: {{ (s.pass_rate * 100)|round(1) }}%"></span></div>
+      </td>
+      {% for name in meta.scorers %}<td class="num">{{ s.scorer_pass_rates[name]|pct }}</td>{% endfor %}
+      <td class="num">{{ s.errors }}</td>
+      <td class="num">{{ s.refusals }}</td>
+      <td class="num">{{ s.latency_p50_ms|ms }}</td>
+      <td class="num">{{ s.latency_p95_ms|ms }}</td>
+      <td class="num">{{ "{:,}".format(s.input_tokens) }} / {{ "{:,}".format(s.output_tokens) }}</td>
+      <td class="num">{{ s.cost_usd|cost }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Failing cases ({{ failures|length }})</h2>
+{% for r in failures %}
+<details>
+  <summary>
+    <strong>{{ r.variant }}</strong> / {{ r.case_id }}
+    {% if r.tags %}<span class="meta">[{{ r.tags|join(", ") }}]</span>{% endif %}
+    {% if r.error %}<span class="bad">error</span>{% elif r.refusal_category %}<span class="bad">refused</span>{% endif %}
+  </summary>
+  {% if r.error %}<p class="bad">{{ r.error }}</p>{% endif %}
+  {% if r.refusal_category %}<p class="bad">Refused, category: {{ r.refusal_category }}</p>{% endif %}
+  <div class="grid">
+    <div><h3>Expected</h3><pre>{{ r.expected|text }}</pre></div>
+    <div><h3>Actual</h3><pre>{{ r.output }}</pre></div>
+  </div>
+  {% if r.scores %}
+  <table>
+    <thead><tr><th>Scorer</th><th>Score</th><th>Reason</th></tr></thead>
+    <tbody>
+    {% for sc in r.scores %}
+      <tr{% if not sc.passed %} class="bad"{% endif %}>
+        <td>{{ sc.scorer }}</td><td class="num">{{ "%.2f"|format(sc.value) }}</td><td>{{ sc.reason }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</details>
+{% else %}
+<p>None.</p>
+{% endfor %}
+</body>
+</html>

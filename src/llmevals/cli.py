@@ -1,0 +1,178 @@
+import argparse
+import asyncio
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from llmevals.cache import DEFAULT_CACHE_PATH, CachedProvider, ResponseCache
+from llmevals.compare import compare_runs, format_comparison
+from llmevals.config import SuiteError, load_suite
+from llmevals.provider import Provider, ProviderError, make_provider
+from llmevals.report import gate_message, summary_table, write_reports
+from llmevals.results import (
+    CaseResult,
+    Run,
+    RunMeta,
+    failing_variants,
+    load_run,
+    save_run,
+    summarize,
+)
+from llmevals.runner import run_suite
+
+EXIT_OK = 0
+EXIT_FAILED = 1  # gate failed, or regressions found with --fail-on-regression
+EXIT_USAGE = 2
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def _new_run_dir(root: Path, suite_name: str, started: datetime) -> Path:
+    slug = re.sub(r"[^a-z0-9]+", "-", suite_name.lower()).strip("-") or "suite"
+    base = root / f"{started:%Y%m%d-%H%M%S}-{slug}"
+    path, n = base, 2
+    while path.exists():
+        path = base.with_name(f"{base.name}-{n}")
+        n += 1
+    return path
+
+
+def _print_summary(run: Run) -> int:
+    summaries = summarize(run.results, run.meta.scorers)
+    print(summary_table(summaries, run.meta.scorers))
+    print()
+    print(gate_message(summaries, run.meta.threshold))
+    return EXIT_FAILED if failing_variants(summaries, run.meta.threshold) else EXIT_OK
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    suite = load_suite(args.suite)
+    variants = [v.strip() for v in args.variants.split(",") if v.strip()] if args.variants else []
+    unknown = sorted(set(variants) - {v.name for v in suite.variants})
+    if unknown:
+        known = ", ".join(v.name for v in suite.variants)
+        raise SuiteError(f"unknown variant(s): {', '.join(unknown)} (suite has: {known})")
+
+    model = suite.resolve_model(args.model)
+    provider: Provider = make_provider(args.provider)
+    cache = None if args.no_cache else ResponseCache(args.cache_path)
+    if cache is not None:
+        provider = CachedProvider(provider, cache)
+
+    total = len(variants or suite.variants) * len(suite.cases)
+    done = 0
+
+    def show_progress(_: CaseResult) -> None:
+        nonlocal done
+        done += 1
+        print(f"\r{done}/{total} cases", end="", file=sys.stderr, flush=True)
+
+    started = datetime.now()
+    clock = time.perf_counter()
+    try:
+        results = asyncio.run(
+            run_suite(
+                suite,
+                provider,
+                model=model,
+                variants=variants,
+                concurrency=args.concurrency,
+                on_result=show_progress,
+            )
+        )
+    finally:
+        if cache is not None:
+            cache.close()
+    print(file=sys.stderr)
+
+    run_dir = _new_run_dir(args.out, suite.name, started)
+    meta = RunMeta(
+        run_id=run_dir.name,
+        suite=suite.name,
+        suite_path=str(args.suite),
+        model=model,
+        provider=args.provider,
+        effort=suite.effort,
+        threshold=suite.threshold,
+        variants=[v.name for v in suite.variants if not variants or v.name in variants],
+        scorers=[s.label for s in suite.scorers],
+        started_at=started,
+        duration_s=time.perf_counter() - clock,
+    )
+    run = save_run(run_dir, meta, results)
+    _, html_path = write_reports(run)
+    exit_code = _print_summary(run)
+    print(f"\nRun saved to {run_dir}\nHTML report: {html_path}")
+    return exit_code
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    run = load_run(args.run)
+    md_path, html_path = write_reports(run)
+    exit_code = _print_summary(run)
+    print(f"\nWrote {md_path} and {html_path}")
+    return exit_code
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    comparison = compare_runs(load_run(args.base), load_run(args.head))
+    print(format_comparison(comparison))
+    if args.fail_on_regression and comparison.regressions:
+        return EXIT_FAILED
+    return EXIT_OK
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="llm-evals", description="Run prompt eval suites against Claude."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run", help="run a suite and write results under runs/")
+    run.add_argument("suite", type=Path, help="path to a suite YAML file")
+    run.add_argument("--variants", help="comma-separated variant names (default: all)")
+    run.add_argument("--concurrency", type=_positive_int, default=8)
+    run.add_argument("--provider", choices=["claude", "fake"], default="claude")
+    run.add_argument("--model", help="override the suite's model for this run")
+    run.add_argument("--no-cache", action="store_true", help="always call the provider")
+    run.add_argument("--cache-path", type=Path, default=DEFAULT_CACHE_PATH)
+    run.add_argument("--out", type=Path, default=Path("runs"), help="where run folders go")
+    run.set_defaults(handler=cmd_run)
+
+    report = sub.add_parser("report", help="rebuild summary.md and report.html for a run")
+    report.add_argument("run", type=Path)
+    report.set_defaults(handler=cmd_report)
+
+    compare = sub.add_parser("compare", help="show per-case changes between two runs")
+    compare.add_argument("base", type=Path, help="the earlier / baseline run")
+    compare.add_argument("head", type=Path, help="the run to check for regressions")
+    compare.add_argument("--fail-on-regression", action="store_true")
+    compare.set_defaults(handler=cmd_compare)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    load_dotenv(Path.cwd() / ".env")
+    # Scorer reasons can quote model output; a legacy Windows code page shouldn't crash the CLI.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    args = build_parser().parse_args(argv)
+    try:
+        return args.handler(args)
+    except (SuiteError, FileNotFoundError, ProviderError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+
+
+if __name__ == "__main__":
+    sys.exit(main())
