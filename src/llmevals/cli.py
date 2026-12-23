@@ -16,6 +16,7 @@ from llmevals.compare import (
     format_comparison,
 )
 from llmevals.config import Suite, SuiteError, load_suite
+from llmevals.github import write_step_summary
 from llmevals.provider import Provider, ProviderError, make_provider
 from llmevals.report import gate_message, summary_table, write_reports
 from llmevals.results import (
@@ -151,6 +152,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(baseline_gate_message(comparison))
         if comparison.regressions:
             exit_code = EXIT_FAILED
+    try:
+        write_step_summary(run, comparison)
+    except OSError as exc:
+        # A summary we could not write should not turn a passing gate into a failure.
+        print(f"warning: could not write the GitHub step summary: {exc}", file=sys.stderr)
     print(f"\nRun saved to {run_dir}\nHTML report: {html_path}")
     return exit_code
 

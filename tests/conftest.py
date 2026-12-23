@@ -12,8 +12,15 @@ from llmevals.results import CaseResult, Run, RunMeta, ScoreResult, save_run
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Tests must never reach the real API, even on a machine with credentials configured.
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "LLM_MODEL"):
+    # Tests must never reach the real API, even on a machine with credentials configured, and
+    # must not write into the real job summary when the suite itself runs in GitHub Actions.
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "LLM_MODEL",
+        "GITHUB_STEP_SUMMARY",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
