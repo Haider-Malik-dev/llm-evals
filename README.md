@@ -11,9 +11,10 @@ cases next to the prompt, runs every prompt variant against them, scores the out
 fails CI when the pass rate drops below a threshold you choose.
 
 It is deliberately small: YAML suites, a handful of scorers, an async runner with a response
-cache, Markdown/HTML reports, and a `compare` command for spotting per-case regressions between
-two runs. It targets Claude through the official `anthropic` SDK, and ships a deterministic fake
-provider so everything can be exercised offline.
+cache, Markdown/HTML reports, a `compare` command and a `--baseline` gate for catching per-case
+regressions between two runs, and a job summary for GitHub Actions. It targets Claude through the
+official `anthropic` SDK, and ships a deterministic fake provider so everything can be exercised
+offline.
 
 ## How it fits together
 
@@ -26,7 +27,8 @@ flowchart LR
     R --> S[scorers<br/>exact_match ... llm_judge]
     S -->|judge calls| C
     R --> O["runs/TIMESTAMP-SUITE/<br/>run.json, results.jsonl,<br/>summary.md, report.html"]
-    O --> X[llm-evals compare]
+    O --> X[llm-evals compare<br/>or run --baseline]
+    O --> G[GITHUB_STEP_SUMMARY<br/>in Actions]
 ```
 
 | Module | Responsibility |
@@ -38,7 +40,8 @@ flowchart LR
 | `runner.py` | Fans out variant x case pairs with bounded concurrency, isolates failures |
 | `results.py` | Result models, JSONL persistence, per-variant stats |
 | `report.py` | Markdown summary and the single-file HTML report |
-| `compare.py` | Per-case diff between two runs |
+| `compare.py` | Per-case diff between two runs, and the baseline gate's verdict |
+| `github.py` | Markdown job summary written to `GITHUB_STEP_SUMMARY` |
 | `pricing.py` | The price table, in one place |
 
 ## Quickstart
@@ -70,9 +73,11 @@ $ llm-evals run suites/summarisation.yaml --provider fake
 
 Gate: FAIL - below 70%: manager_brief
 
-Run saved to runs/20261217-064003-internal-summaries
-HTML report: runs/20261217-064003-internal-summaries/report.html
+Run saved to runs\20261223-213443-internal-summaries
+HTML report: runs\20261223-213443-internal-summaries\report.html
 ```
+
+(Paths print with backslashes because this was run on Windows.)
 
 Open `report.html` in the run folder for the same table plus every failing case with expected
 vs actual output and each scorer's reason.
@@ -142,26 +147,61 @@ report next to a failing case.
 | `exact_match` | `case_sensitive`, `strip_punctuation` | 1 if output equals `expected` after normalising case and whitespace |
 | `contains` | `values` (or uses `expected`), `case_sensitive` | fraction of the values found |
 | `not_contains` | `values`, `case_sensitive` | 1 if none of the values appear |
-| `regex` | `pattern`, `ignore_case`, `multiline` | 1 if the pattern matches anywhere |
-| `json_valid` | | 1 if the output parses as JSON (a single markdown code fence is tolerated) |
-| `json_schema` | `schema` | 1 if the JSON validates; reason names the failing path |
-| `json_fields` | `fields`, `case_sensitive` | share of `expected`'s fields that match the output |
-| `numeric` | `tolerance`, `relative` | 1 if the last number in the output is within tolerance of `expected` |
+| `regex` | `pattern`, `ignore_case`, `multiline`, `dotall`, `fullmatch`, `negate`, `group`, `case_sensitive` | 1 if the pattern matches anywhere; see below for the options |
+| `json_valid` | `allow_fence` | 1 if the output parses as JSON (a single markdown code fence is tolerated) |
+| `json_schema` | `schema`, `check_formats`, `allow_fence` | 1 if the JSON validates, `format` keywords included; reason names the failing path |
+| `json_fields` | `fields`, `case_sensitive`, `allow_fence` | share of `expected`'s fields that match the output |
+| `numeric` | `tolerance`, `relative`, `pattern` | 1 if the last number in the output (or in the last match of `pattern`) is within tolerance of `expected` |
 | `llm_judge` | `rubric`, `model`, `effort` (default `low`), `max_tokens` | Claude grades 1-5 against the rubric, mapped to 0, 0.25, ... 1. Passes at 4/5 by default |
 
 `pass_at` defaults to 1.0 for every scorer except `llm_judge` (0.75).
+
+**Regex options.** `fullmatch: true` requires the whole output, minus surrounding whitespace, to
+match, which is how you check that a classifier replied with the label and nothing else.
+`dotall: true` lets `.` cross newlines. `negate: true` turns the scorer into a check for
+something that must not appear, such as an unfilled placeholder (`'(?i)\[insert [^]]*\]'`).
+`group` compares one capture with the case's `expected` (case-insensitive unless
+`case_sensitive: true`), so a reply that reasons first and ends with `Category: billing` can
+still be graded on the label:
+
+```yaml
+- type: regex
+  name: category
+  params: {pattern: 'Category:\s*(\w+)', group: 1}
+```
+
+**Numbers.** `numeric` reads `1,234.5`, `-0.25`, `.5` and `1.5e3`. A minus sign straight after
+a letter or digit is a hyphen, so `COVID-19` is 19 and `5-7` ends in 7; digits attached to a
+letter (`Q4`) are not a number; commas only count as thousands separators. `expected` can be a
+number or a string holding exactly one number (`"$3.50"`). When a model may add text after its
+answer, `pattern: 'Answer:\s*(\S+)'` takes the number from the last match (its first group if
+it has one) instead of the last number in the output. A failure reason shows the gap, for
+example `got 36.25, expected 36.2 (off by 0.05, tolerance 0.01)`.
+
+**Formats.** The `jsonschema` library treats `format` as an annotation and only checks it when
+given a format checker, so on its own `format: email` checks nothing. `json_schema` passes one
+by default; `check_formats: false` turns that off. Only formats with a checker available are
+enforced: `email`, `date`, `ipv4`, `ipv6`, `uuid` and `regex` work out of the box, while
+`date-time`, `time`, `uri` and `hostname` need the packages from `jsonschema[format-nongpl]`
+and are skipped without them.
+
+**Code fences.** The JSON scorers accept a reply wrapped in a single markdown code fence. Set
+`allow_fence: false` when your application passes the reply straight to `json.loads`.
 
 ## CLI
 
 ```text
 llm-evals run SUITE [--variants a,b] [--concurrency 8] [--provider claude|fake]
                     [--model NAME] [--no-cache] [--cache-path PATH] [--out runs]
+                    [--baseline RUN_DIR]
 llm-evals report RUN_DIR
 llm-evals compare BASE_RUN HEAD_RUN [--fail-on-regression]
 ```
 
 - `run` executes the suite and writes `run.json`, `results.jsonl`, `summary.md` and
-  `report.html` into `runs/<timestamp>-<suite>/`.
+  `report.html` into `runs/<timestamp>-<suite>/`. With `--baseline RUN_DIR` it also compares
+  the new run with that earlier run and fails if any case that passed there fails now (see
+  "Gating CI" below).
 - `report` rebuilds the Markdown and HTML from an existing run, for example after changing the
   report template.
 - `compare` matches cases by variant and case id and lists the ones that flipped between pass
@@ -171,8 +211,8 @@ Again from the fake provider (its judge verdicts are canned), comparing a Sonnet
 Opus run of the same variant, trimmed:
 
 ```text
-$ llm-evals compare runs/20261217-064026-internal-summaries runs/20261217-064003-internal-summaries
-Comparing 20261217-064026-internal-summaries (claude-sonnet-5-5) -> 20261217-064003-internal-summaries (claude-opus-5-5)
+$ llm-evals compare runs/20261223-213459-internal-summaries runs/20261223-213443-internal-summaries
+Comparing 20261223-213459-internal-summaries (claude-sonnet-5-5) -> 20261223-213443-internal-summaries (claude-opus-5-5)
 
 | variant | base | head | change |
 | --- | --- | --- | --- |
@@ -185,24 +225,93 @@ Regressions (5):
   ...
 ```
 
-Exit codes: `0` success, `1` a variant is below the suite threshold (or `compare` found
-regressions with `--fail-on-regression`), `2` bad input such as an invalid suite file or an
-unknown variant.
+Exit codes: `0` success, `1` a variant is below the suite threshold, a case regressed against
+`--baseline`, or `compare` found regressions with `--fail-on-regression`, `2` bad input such as
+an invalid suite file, an unknown variant or a baseline that is not a run folder.
 
 ### Gating CI
 
-The gate applies to every variant in the run. Use `--variants` to gate only the prompt you
-ship:
+There are two gates. The threshold gate always applies: every variant in the run must reach the
+suite's `threshold`. The baseline gate applies when `--baseline RUN_DIR` is given: no case that
+passed in that run may fail now. Use `--variants` to gate only the prompt you ship:
 
 ```yaml
 - name: Prompt regression gate
   env:
     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-  run: llm-evals run suites/ticket_triage.yaml --variants with_rubric --concurrency 4
+  run: >-
+    llm-evals run suites/ticket_triage.yaml --variants with_rubric --concurrency 4
+    --baseline baselines/ticket-triage
+- name: Keep the run folder
+  if: always()
+  uses: actions/upload-artifact@v4
+  with:
+    name: eval-run
+    path: runs/
 ```
 
-To gate on "no case got worse" rather than an absolute pass rate, keep a baseline run as an
-artifact and run `llm-evals compare baseline/ runs/<new>/ --fail-on-regression`.
+A baseline is an ordinary run folder, and `--baseline` only reads its `run.json` and
+`results.jsonl`. `runs/` is git-ignored, so copy a known-good run somewhere tracked (above,
+`baselines/ticket-triage/`) and replace it on purpose when the prompt gets better.
+
+Cases are matched by variant name and case id. A case that was already failing in the baseline,
+or that is new in this run, never trips the baseline gate; baseline cases missing from this run
+(for example because of `--variants`) are counted and reported but do not fail it. The baseline
+is loaded before the first request is sent, so a wrong path, or a baseline that shares no
+(variant, case id) pairs with this run, exits with `2` without spending anything. A baseline
+from a differently named suite prints a warning. From the fake provider, gating the Opus run
+above against the Sonnet run:
+
+```text
+$ llm-evals run suites/summarisation.yaml --provider fake --baseline runs/20261223-213459-internal-summaries
+...
+Gate: FAIL - below 70%: manager_brief
+Baseline: FAIL - 5 case(s) that passed in 20261223-213459-internal-summaries now fail:
+  - manager_brief / orders-db-disk: judge 0.75 -> 0.50 (3/5 - Fake verdict for offline runs.)
+  - manager_brief / feedback-digest: judge 1.00 -> 0.25 (2/5 - Fake verdict for offline runs.)
+  ...
+```
+
+`llm-evals compare BASE HEAD --fail-on-regression` runs the same check on two runs that already
+exist.
+
+### Job summary in GitHub Actions
+
+GitHub sets `GITHUB_STEP_SUMMARY` to a file path in every step, and renders whatever Markdown a
+step appends to it on the workflow run's summary page, grouped under the job's name. When the
+variable is set, `run` appends:
+
+- a heading with the suite name, then the run id, model, provider, case count and cache hits
+- the same per-variant table the terminal shows, and the threshold gate line
+- with `--baseline`, the baseline verdict and a table of the cases that regressed
+- a collapsed "Failing cases" section listing every failing case with the failing scorers'
+  reasons, or the error or refusal category
+
+Each table stops at 25 rows, and model output and judge reasons are cut to one line with any
+HTML escaped. Expected and actual outputs are left out; they are in `report.html`, which is why
+the workflow above uploads the run folder. Outside Actions the variable is unset and nothing is
+written. If the file cannot be written, `run` prints a warning and keeps its exit code. The
+summary for the baseline example above starts like this:
+
+```markdown
+## llm-evals: internal-summaries
+
+Run `20261223-213726-internal-summaries` | model `claude-opus-5-5` | provider `fake` | 20 cases in 0.0s (20 from cache)
+
+| variant | pass rate | no_preamble | judge | errors | refusals | p50 ms | p95 ms | tokens in/out | est. cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| plain | 70.0% (7/10) | 100.0% | 70.0% | 0 | 0 | 32 | 54 | 1,212/50 | $0.0247 |
+| manager_brief | 20.0% (2/10) | 100.0% | 20.0% | 0 | 0 | 38 | 53 | 1,603/50 | $0.0263 |
+
+Gate: FAIL - below 70%: manager_brief
+
+Baseline: FAIL - 5 case(s) that passed in 20261223-213459-internal-summaries now fail:
+
+| variant | case | reason |
+| --- | --- | --- |
+| manager_brief | orders-db-disk | judge 0.50: 3/5 - Fake verdict for offline runs. |
+...
+```
 
 ## Design decisions
 
@@ -241,6 +350,12 @@ retried on the fallback model inside the same request. If the final `stop_reason
 an error. Neither gets scored. Cost is priced at `response.model`, the model that served the
 answer.
 
+**The baseline gate compares outcomes, not scores.** A case trips it only by going from pass
+to fail. A judge score that drops from 5/5 to 4/5 while still passing is not a regression, and a
+case that was failing and still fails is the threshold gate's business. That keeps the gate
+about behaviour a user would notice. It also means the gate trusts the pass/fail stored in the
+baseline run: old outputs are not re-scored with the current scorers.
+
 **One case failing never stops the run.** SDK errors are translated into a `ProviderError` with
 a short kind (`rate_limited`, `http_529`, `timeout`, `connection`) and stored on that case.
 Retries with backoff are the SDK's job; there is no hand-written retry loop. A scorer that
@@ -259,15 +374,22 @@ left at the model default; `effort` is the only cost/quality dial.
 - Single-turn prompts only. No tool use, multi-turn conversations or images.
 - Small suites give noisy pass rates. There is no repeated sampling or confidence interval
   yet; running each case several times with `--no-cache` and reporting variance is the obvious
-  next step.
+  next step. The same noise affects `--baseline`: a case near its pass mark can flip on a fresh
+  sample and is reported like a real regression. In CI the response cache usually starts empty,
+  so every case is a fresh sample.
 - Costs are estimates from list prices in `pricing.py`. They ignore prompt caching discounts
   and batch pricing, and they include calls served from the local cache. When a fallback model
   serves a request, the whole call is priced at that model's rate rather than split per
   iteration using `usage.iterations`.
 - The cache never expires. Delete `.llmevals-cache.sqlite3` to reset it. Two identical requests
   in flight at the same moment will both miss.
-- `compare` matches by variant name and case id, so renaming a case shows up as one removed
-  and one added.
+- `compare` and `--baseline` match by variant name and case id, so renaming a case shows up as
+  one removed and one added, and the renamed case is not gated until the baseline is refreshed.
+- The baseline gate uses the pass/fail recorded when the baseline ran. After changing a scorer
+  or `pass_at`, refresh the baseline; otherwise the gate compares against decisions the current
+  scorers would not make.
+- `numeric` does not understand percentages (`45%` is read as 45), decimal commas (`3,5`) or
+  numbers written as words.
 - The Message Batches API would halve the cost of large suites, at the price of waiting for
   results. Not implemented.
 
