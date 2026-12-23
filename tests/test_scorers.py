@@ -43,9 +43,90 @@ def test_regex():
         build_scorer("regex", {"pattern": "("})
 
 
+def test_regex_fullmatch_ignores_surrounding_whitespace_only():
+    assert score("regex", "  high\n", pattern="low|medium|high", fullmatch=True).value == 1.0
+    result = score("regex", "Priority: high", pattern="low|medium|high", fullmatch=True)
+    assert result.value == 0.0
+    assert score("regex", "Priority: high", pattern="low|medium|high").value == 1.0
+
+
+def test_regex_dotall_lets_dot_cross_lines():
+    output = "<answer>\nline one\nline two\n</answer>"
+    assert score("regex", output, pattern="<answer>.*</answer>").value == 0.0
+    assert score("regex", output, pattern="<answer>.*</answer>", dotall=True).value == 1.0
+
+
+def test_regex_negate_fails_on_a_forbidden_match():
+    pattern = r"\btodo\b|\[insert [^]]*\]"
+    bad = score("regex", "Dear [Insert name], ...", pattern=pattern, ignore_case=True, negate=True)
+    assert bad.value == 0.0 and "forbidden match '[Insert name]'" in bad.reason
+    good = score("regex", "Refund approved.", pattern=pattern, ignore_case=True, negate=True)
+    assert good.value == 1.0
+
+
+@pytest.mark.parametrize(
+    ("output", "value"),
+    [
+        ("Reasoning: the card was charged twice.\nCategory: Billing", 1.0),
+        ("Category:   billing  ", 1.0),
+        ("Category: technical", 0.0),
+        ("I think it's billing", 0.0),
+    ],
+)
+def test_regex_group_compares_capture_with_expected(output, value):
+    assert score("regex", output, "billing", pattern=r"Category:\s*(\w+)", group=1).value == value
+
+
+def test_regex_group_reasons_and_named_groups():
+    result = score("regex", "Category: technical", "billing", pattern=r"Category: (\w+)", group=1)
+    assert result.reason == "captured 'technical', expected 'billing'"
+    named = score("regex", "Answer: B", "b", pattern=r"Answer: (?P<choice>[A-D])", group="choice")
+    assert named.value == 1.0
+    strict = score(
+        "regex", "Answer: B", "b", pattern=r"Answer: ([A-D])", group=1, case_sensitive=True
+    )
+    assert strict.value == 0.0
+    optional = score("regex", "Answer:", "b", pattern=r"Answer:(?: (\w))?", group=1)
+    assert optional.value == 0.0 and "did not take part" in optional.reason
+
+
+def test_regex_group_needs_expected_only_when_set():
+    assert build_scorer("regex", {"pattern": "x"}).requires_expected is False
+    assert build_scorer("regex", {"pattern": "(x)", "group": 1}).requires_expected is True
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"pattern": "(x)", "group": 2}, "has no group 2"),
+        ({"pattern": "(?P<a>x)", "group": "b"}, "has no group 'b'"),
+        ({"pattern": "(x)", "group": 1, "negate": True}, "cannot be combined"),
+    ],
+)
+def test_regex_bad_group_params(params, message):
+    with pytest.raises(ValueError, match=message):
+        build_scorer("regex", params)
+
+
 def test_json_valid_accepts_code_fences():
     assert score("json_valid", '```json\n{"a": 1}\n```').value == 1.0
     assert score("json_valid", "{'a': 1}").value == 0.0
+
+
+@pytest.mark.parametrize(
+    ("scorer_type", "params", "expected"),
+    [
+        ("json_valid", {}, None),
+        ("json_schema", {"schema": {"type": "object"}}, None),
+        ("json_fields", {}, {"a": 1}),
+    ],
+)
+def test_json_scorers_can_reject_code_fences(scorer_type, params, expected):
+    fenced = '```json\n{"a": 1}\n```'
+    assert score(scorer_type, fenced, expected, **params).value == 1.0
+    result = score(scorer_type, fenced, expected, allow_fence=False, **params)
+    assert result.value == 0.0 and "code fence" in result.reason
+    assert score(scorer_type, '{"a": 1}', expected, allow_fence=False, **params).value == 1.0
 
 
 def test_json_schema_reports_the_failing_path():
@@ -59,6 +140,36 @@ def test_json_schema_reports_the_failing_path():
     assert result.value == 0.0 and "priority" in result.reason
     with pytest.raises(ValueError, match="invalid JSON schema"):
         build_scorer("json_schema", {"schema": {"type": "nonsense"}})
+
+
+def test_json_schema_checks_formats_by_default():
+    schema = {
+        "type": "object",
+        "properties": {"email": {"type": "string", "format": "email"}, "on": {"format": "date"}},
+    }
+    valid = score("json_schema", '{"email": "a@example.com", "on": "2026-03-01"}', schema=schema)
+    assert valid.value == 1.0
+    bad_email = score("json_schema", '{"email": "not an email"}', schema=schema)
+    assert bad_email.value == 0.0 and "email: 'not an email' is not a 'email'" in bad_email.reason
+    bad_date = score("json_schema", '{"on": "2026-02-30"}', schema=schema)
+    assert bad_date.value == 0.0 and "on:" in bad_date.reason
+    unchecked = score("json_schema", '{"email": "nope"}', schema=schema, check_formats=False)
+    assert unchecked.value == 1.0
+
+
+def test_json_schema_counts_every_error_and_reports_the_best_one():
+    schema = {
+        "type": "object",
+        "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+        "required": ["a", "b"],
+        "additionalProperties": False,
+    }
+    result = score("json_schema", '{"a": "x", "c": 1}', schema=schema)
+    assert result.value == 0.0
+    assert result.reason.startswith("3 schema error(s); ")
+    assert score("json_schema", "[]", schema=schema).reason.endswith(
+        "(root): [] is not of type 'object'"
+    )
 
 
 def test_json_fields_partial_credit():
@@ -78,6 +189,16 @@ def test_json_fields_partial_credit():
         ("from -3 we add 10 to get 7.", 7.0),
         ("it is -0.25", -0.25),
         ("no digits here", None),
+        ("about 1.5e3 grams", 1500.0),
+        ("a ratio of 2E-2", 0.02),
+        ("the range is 5-7", 7.0),
+        ("COVID-19", 19.0),
+        ("figures for Q4", None),
+        ("lists like 1,2,3", 3.0),
+        ("1,000,000 rows", 1_000_000.0),
+        ("not grouped: 12,3456", 3456.0),
+        ("just .5", 0.5),
+        ("version 3.14.15", 3.14),
     ],
 )
 def test_extract_last_number(text, number):
@@ -89,6 +210,56 @@ def test_numeric_tolerance():
     assert score("numeric", "36.25", 36.2, tolerance=0.01).value == 0.0
     assert score("numeric", "101", 100, tolerance=0.02, relative=True).value == 1.0
     assert score("numeric", "none", 1).reason == "no number in output"
+
+
+def test_numeric_tolerance_boundaries():
+    assert score("numeric", "36.21", 36.2, tolerance=0.01).value == 1.0
+    assert score("numeric", "103", 100, tolerance=0.02, relative=True).value == 0.0
+    assert score("numeric", "-4", -4).value == 1.0
+    assert score("numeric", "4", -4).value == 0.0
+    assert score("numeric", "1,234,567", 1234567).value == 1.0
+
+
+def test_numeric_failure_reason_shows_the_gap():
+    result = score("numeric", "36.25", 36.2, tolerance=0.01)
+    assert result.reason == "got 36.25, expected 36.2 (off by 0.05, tolerance 0.01)"
+    rel = score("numeric", "110", 100, tolerance=0.05, relative=True)
+    assert rel.reason == "got 110, expected 100 (off by 10, relative tolerance 0.05)"
+    assert score("numeric", "1234567", 1234567).reason == "got 1234567, expected 1234567"
+
+
+@pytest.mark.parametrize(
+    ("expected", "value"),
+    [("3.50", 1.0), ("$3.50", 1.0), ("3.5 dollars", 1.0), ("1,234", 0.0), (3.5, 1.0)],
+)
+def test_numeric_accepts_numeric_strings_as_expected(expected, value):
+    assert score("numeric", "change: 3.50", expected).value == value
+
+
+@pytest.mark.parametrize("expected", [True, "three", "3 or 4", [3], None])
+def test_numeric_rejects_non_numbers_as_expected(expected):
+    result = build_scorer("numeric", {}).score("3", case(expected))
+    assert result.value == 0.0 and "is not a number" in result.reason
+
+
+def test_numeric_pattern_takes_the_number_from_the_last_match():
+    output = "Answer: 12 was my first guess.\nAnswer: 15\nHope that helps with your 2 questions."
+    assert score("numeric", output, 2).value == 1.0  # the plain last-number rule is fooled
+    assert score("numeric", output, 15, pattern=r"Answer:\s*(\S+)").value == 1.0
+    assert score("numeric", output, 15, pattern=r"Answer: \d+").value == 1.0
+    missing = score("numeric", "15", 15, pattern=r"Answer:\s*(\S+)")
+    assert missing.value == 0.0 and missing.reason == r"no match for /Answer:\s*(\S+)/"
+    no_number = score("numeric", "Answer: fifteen", 15, pattern=r"Answer:\s*(\S+)")
+    assert (
+        no_number.value == 0.0 and "no number in matched text 'Answer: fifteen'" in no_number.reason
+    )
+
+
+def test_numeric_bad_params():
+    with pytest.raises(ValueError, match="tolerance cannot be negative"):
+        build_scorer("numeric", {"tolerance": -0.1})
+    with pytest.raises(ValueError, match="invalid regex"):
+        build_scorer("numeric", {"pattern": "("})
 
 
 def test_unknown_scorer_and_bad_params():

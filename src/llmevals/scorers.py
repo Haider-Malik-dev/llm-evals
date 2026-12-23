@@ -98,43 +98,89 @@ class NotContains(Scorer):
         return Score(1.0, "none present")
 
 
+def compile_pattern(pattern: str, flags: int = 0) -> re.Pattern[str]:
+    try:
+        return re.compile(pattern, flags)
+    except re.error as exc:
+        raise ValueError(f"invalid regex {pattern!r}: {exc}") from exc
+
+
 @dataclass
 class Regex(Scorer):
+    """Passes when the pattern matches. With `group`, the captured text must equal `expected`."""
+
     pattern: str
     ignore_case: bool = False
     multiline: bool = False
+    dotall: bool = False
+    fullmatch: bool = False  # the whole output, minus surrounding whitespace, must match
+    negate: bool = False  # pass only when the pattern does not match
+    group: int | str | None = None
+    case_sensitive: bool = False  # for comparing the captured group with `expected`
     compiled: re.Pattern[str] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         flags = (re.IGNORECASE if self.ignore_case else 0) | (re.MULTILINE if self.multiline else 0)
-        try:
-            self.compiled = re.compile(self.pattern, flags)
-        except re.error as exc:
-            raise ValueError(f"invalid regex {self.pattern!r}: {exc}") from exc
+        flags |= re.DOTALL if self.dotall else 0
+        self.compiled = compile_pattern(self.pattern, flags)
+        if self.group is None:
+            return
+        if self.negate:
+            raise ValueError("regex: 'group' and 'negate' cannot be combined")
+        known = isinstance(self.group, str) and self.group in self.compiled.groupindex
+        known |= isinstance(self.group, int) and 0 <= self.group <= self.compiled.groups
+        if not known:
+            raise ValueError(f"regex: pattern {self.pattern!r} has no group {self.group!r}")
+
+    @property
+    def requires_expected(self) -> bool:  # type: ignore[override]
+        return self.group is not None
 
     def score(self, output: str, case: Case) -> Score:
-        match = self.compiled.search(output)
-        if match:
+        if self.fullmatch:
+            match = self.compiled.fullmatch(output.strip())
+        else:
+            match = self.compiled.search(output)
+        if self.negate:
+            if match:
+                return Score(0.0, f"forbidden match {match.group(0)[:60]!r}")
+            return Score(1.0, f"no match for /{self.pattern}/")
+        if match is None:
+            return Score(0.0, f"no match for /{self.pattern}/")
+        if self.group is None:
             return Score(1.0, f"matched {match.group(0)[:60]!r}")
-        return Score(0.0, f"no match for /{self.pattern}/")
+
+        captured = match.group(self.group)
+        if captured is None:
+            return Score(0.0, f"group {self.group!r} did not take part in the match")
+        actual = normalise(captured, self.case_sensitive)
+        expected = normalise(str(case.expected), self.case_sensitive)
+        if actual == expected:
+            return Score(1.0, f"captured {captured[:60]!r}")
+        return Score(0.0, f"captured {captured[:60]!r}, expected {str(case.expected)[:60]!r}")
 
 
 _CODE_FENCE = re.compile(r"^```[a-zA-Z]*\s*\n(.*?)\n?```$", re.DOTALL)
 
 
-def parse_json_output(output: str) -> Any:
+def parse_json_output(output: str, allow_fence: bool = True) -> Any:
     # Models sometimes wrap JSON in a markdown fence even when told not to. Accepting that keeps
-    # the JSON scorers about content; add a regex scorer if the raw format matters to you.
+    # the JSON scorers about content; set allow_fence to false when the raw format matters,
+    # for example when the caller passes the reply straight to json.loads.
     text = output.strip()
     fenced = _CODE_FENCE.match(text)
+    if fenced and not allow_fence:
+        raise json.JSONDecodeError("wrapped in a code fence (allow_fence is false)", text, 0)
     return json.loads(fenced.group(1) if fenced else text)
 
 
 @dataclass
 class JsonValid(Scorer):
+    allow_fence: bool = True
+
     def score(self, output: str, case: Case) -> Score:
         try:
-            parse_json_output(output)
+            parse_json_output(output, self.allow_fence)
         except json.JSONDecodeError as exc:
             return Score(0.0, f"invalid JSON: {exc.msg} at line {exc.lineno} col {exc.colno}")
         return Score(1.0, "valid JSON")
@@ -143,6 +189,11 @@ class JsonValid(Scorer):
 @dataclass
 class JsonSchema(Scorer):
     schema: dict[str, Any]
+    # jsonschema treats "format" as an annotation unless given a format checker. Checking is
+    # what people expect from `format: email`; formats without an installed checker
+    # (date-time and uri, for example) are still skipped.
+    check_formats: bool = True
+    allow_fence: bool = True
 
     def __post_init__(self) -> None:
         validator_cls = jsonschema.validators.validator_for(self.schema)
@@ -150,11 +201,12 @@ class JsonSchema(Scorer):
             validator_cls.check_schema(self.schema)
         except jsonschema.SchemaError as exc:
             raise ValueError(f"invalid JSON schema: {exc.message}") from exc
-        self.validator = validator_cls(self.schema)
+        checker = validator_cls.FORMAT_CHECKER if self.check_formats else None
+        self.validator = validator_cls(self.schema, format_checker=checker)
 
     def score(self, output: str, case: Case) -> Score:
         try:
-            data = parse_json_output(output)
+            data = parse_json_output(output, self.allow_fence)
         except json.JSONDecodeError as exc:
             return Score(0.0, f"invalid JSON: {exc.msg}")
         errors = list(self.validator.iter_errors(data))
@@ -172,6 +224,7 @@ class JsonFields(Scorer):
     requires_expected: ClassVar[bool] = True
     fields: list[str] | None = None
     case_sensitive: bool = False
+    allow_fence: bool = True
 
     def _equal(self, actual: Any, expected: Any) -> bool:
         if isinstance(actual, str) and isinstance(expected, str):
@@ -184,7 +237,7 @@ class JsonFields(Scorer):
         if not isinstance(expected, dict):
             return Score(0.0, "json_fields needs 'expected' to be a mapping")
         try:
-            data = parse_json_output(output)
+            data = parse_json_output(output, self.allow_fence)
         except json.JSONDecodeError as exc:
             return Score(0.0, f"invalid JSON: {exc.msg}")
         if not isinstance(data, dict):
@@ -201,35 +254,87 @@ class JsonFields(Scorer):
         return Score(value, "; ".join(misses) or "all fields match")
 
 
-_NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?|-?\.\d+")
+_NUMBER = re.compile(
+    # Not straight after a letter, digit or dot, so "COVID-19" is 19, "5-7" ends in 7 and "Q4"
+    # is not a number. Commas only count as thousands separators ("1,234", not "1,2,3").
+    r"(?<![\w.])-?"
+    r"(?:(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?|\.\d+)"
+    r"(?:[eE][-+]?\d+)?"
+)
+
+
+def find_numbers(text: str) -> list[float]:
+    return [float(match.replace(",", "")) for match in _NUMBER.findall(text)]
 
 
 def extract_last_number(text: str) -> float | None:
-    matches = _NUMBER.findall(text)
-    return float(matches[-1].replace(",", "")) if matches else None
+    numbers = find_numbers(text)
+    return numbers[-1] if numbers else None
+
+
+def _expected_number(value: Any) -> float | None:
+    # YAML reads `yes` as True and float(True) is 1.0, so booleans are rejected explicitly.
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        numbers = find_numbers(value)  # accepts "$3.50" and "1,234"
+        return numbers[0] if len(numbers) == 1 else None
+    return None
+
+
+def _fmt_number(value: float) -> str:
+    return f"{value:.12g}"
 
 
 @dataclass
 class Numeric(Scorer):
-    """Uses the last number in the output, so answers that show their working still score."""
+    """Uses the last number in the output, so answers that show their working still score.
+
+    With `pattern`, the number comes from the last match of that regex instead (its first group
+    if it has one), so "Answer: 42" can be scored even when the model adds text after it.
+    """
 
     requires_expected: ClassVar[bool] = True
     tolerance: float = 1e-6
     relative: bool = False
+    pattern: str | None = None
+    compiled: re.Pattern[str] | None = field(init=False, repr=False, default=None)
+
+    def __post_init__(self) -> None:
+        if self.tolerance < 0:
+            raise ValueError("numeric: tolerance cannot be negative")
+        if self.pattern is not None:
+            self.compiled = compile_pattern(self.pattern)
+
+    def _actual(self, output: str) -> tuple[float | None, str]:
+        if self.compiled is None:
+            return extract_last_number(output), "no number in output"
+        matches = list(self.compiled.finditer(output))
+        if not matches:
+            return None, f"no match for /{self.pattern}/"
+        last = matches[-1]
+        text = last.group(1) if self.compiled.groups else last.group(0)
+        return extract_last_number(text or ""), f"no number in matched text {last.group(0)!r}"
 
     def score(self, output: str, case: Case) -> Score:
-        try:
-            expected = float(case.expected)
-        except (TypeError, ValueError):
+        expected = _expected_number(case.expected)
+        if expected is None:
             return Score(0.0, f"expected value {case.expected!r} is not a number")
-        actual = extract_last_number(output)
+        actual, missing_reason = self._actual(output)
         if actual is None:
-            return Score(0.0, "no number in output")
+            return Score(0.0, missing_reason)
         if self.relative:
             ok = math.isclose(actual, expected, rel_tol=self.tolerance)
         else:
             ok = abs(actual - expected) <= self.tolerance
-        return Score(1.0 if ok else 0.0, f"got {actual:g}, expected {expected:g}")
+        reason = f"got {_fmt_number(actual)}, expected {_fmt_number(expected)}"
+        if not ok:
+            kind = "relative tolerance" if self.relative else "tolerance"
+            off = _fmt_number(abs(actual - expected))
+            reason += f" (off by {off}, {kind} {_fmt_number(self.tolerance)})"
+        return Score(1.0 if ok else 0.0, reason)
 
 
 class Verdict(BaseModel):

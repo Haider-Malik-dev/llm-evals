@@ -47,7 +47,7 @@ scorers:
         type: object
         properties:
           customer_name: {type: [string, "null"]}
-          email: {type: [string, "null"]}
+          email: {type: [string, "null"], format: email}
           order_id: {type: [string, "null"]}
           refund_amount: {type: [number, "null"]}
           refund_requested: {type: boolean}
