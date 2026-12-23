@@ -9,8 +9,13 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from llmevals.cache import DEFAULT_CACHE_PATH, CachedProvider, ResponseCache
-from llmevals.compare import compare_runs, format_comparison
-from llmevals.config import SuiteError, load_suite
+from llmevals.compare import (
+    Comparison,
+    baseline_gate_message,
+    compare_runs,
+    format_comparison,
+)
+from llmevals.config import Suite, SuiteError, load_suite
 from llmevals.provider import Provider, ProviderError, make_provider
 from llmevals.report import gate_message, summary_table, write_reports
 from llmevals.results import (
@@ -25,8 +30,12 @@ from llmevals.results import (
 from llmevals.runner import run_suite
 
 EXIT_OK = 0
-EXIT_FAILED = 1  # gate failed, or regressions found with --fail-on-regression
+EXIT_FAILED = 1  # a gate failed, or regressions found with --fail-on-regression
 EXIT_USAGE = 2
+
+
+class UsageError(Exception):
+    """Bad command-line input that is not about the suite file itself."""
 
 
 def _positive_int(value: str) -> int:
@@ -54,6 +63,30 @@ def _print_summary(run: Run) -> int:
     return EXIT_FAILED if failing_variants(summaries, run.meta.threshold) else EXIT_OK
 
 
+def _load_baseline(path: Path, suite: Suite, variants: list[str]) -> Run:
+    """Load and sanity-check the baseline before any paid request is made."""
+    baseline = load_run(path)
+    planned = {
+        (v.name, c.id)
+        for v in suite.variants
+        if not variants or v.name in variants
+        for c in suite.cases
+    }
+    if not planned & {r.key for r in baseline.results}:
+        # A gate that compares nothing would always pass, which is worse than no gate.
+        base_variants = ", ".join(baseline.meta.variants)
+        raise UsageError(
+            f"baseline {path} shares no (variant, case id) pairs with this run "
+            f"(baseline suite: {baseline.meta.suite}, variants: {base_variants})"
+        )
+    if baseline.meta.suite != suite.name:
+        print(
+            f"warning: baseline is from suite '{baseline.meta.suite}', this run is '{suite.name}'",
+            file=sys.stderr,
+        )
+    return baseline
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     suite = load_suite(args.suite)
     variants = [v.strip() for v in args.variants.split(",") if v.strip()] if args.variants else []
@@ -61,6 +94,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if unknown:
         known = ", ".join(v.name for v in suite.variants)
         raise SuiteError(f"unknown variant(s): {', '.join(unknown)} (suite has: {known})")
+    baseline = _load_baseline(args.baseline, suite, variants) if args.baseline else None
 
     model = suite.resolve_model(args.model)
     provider: Provider = make_provider(args.provider)
@@ -111,6 +145,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     run = save_run(run_dir, meta, results)
     _, html_path = write_reports(run)
     exit_code = _print_summary(run)
+    comparison: Comparison | None = None
+    if baseline is not None:
+        comparison = compare_runs(baseline, run)
+        print(baseline_gate_message(comparison))
+        if comparison.regressions:
+            exit_code = EXIT_FAILED
     print(f"\nRun saved to {run_dir}\nHTML report: {html_path}")
     return exit_code
 
@@ -146,6 +186,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--no-cache", action="store_true", help="always call the provider")
     run.add_argument("--cache-path", type=Path, default=DEFAULT_CACHE_PATH)
     run.add_argument("--out", type=Path, default=Path("runs"), help="where run folders go")
+    run.add_argument(
+        "--baseline",
+        type=Path,
+        metavar="RUN_DIR",
+        help="fail if any case that passed in this earlier run now fails",
+    )
     run.set_defaults(handler=cmd_run)
 
     report = sub.add_parser("report", help="rebuild summary.md and report.html for a run")
@@ -169,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.handler(args)
-    except (SuiteError, FileNotFoundError, ProviderError) as exc:
+    except (SuiteError, UsageError, FileNotFoundError, ProviderError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
 

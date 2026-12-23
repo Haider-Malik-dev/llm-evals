@@ -91,3 +91,63 @@ def test_compare_exit_code(tmp_path, capsys):
     assert main(["compare", str(base.path), str(head.path), "--fail-on-regression"]) == 1
     assert main(["compare", str(base.path), str(base.path), "--fail-on-regression"]) == 0
     assert "Regressions (1)" in capsys.readouterr().out
+
+
+def baseline_run(tmp_path, passed: bool, variants=("a", "b")):
+    cases = ("one", "two", "three")
+    results = [make_result(v, c, passed) for v in variants for c in cases]
+    return make_run(tmp_path / "baseline", results)
+
+
+def test_baseline_gate_passes_when_nothing_regressed(write_yaml, run_cli, tmp_path, capsys):
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    assert run_cli("run", str(suite), "--provider", "fake") == 0
+    [first] = (tmp_path / "runs").iterdir()
+    capsys.readouterr()
+
+    assert run_cli("run", str(suite), "--provider", "fake", "--baseline", str(first)) == 0
+    out = capsys.readouterr().out
+    assert f"Baseline: PASS - no regressions against {first.name} (6 cases compared)" in out
+
+
+def test_baseline_gate_fails_on_regression_even_above_threshold(
+    write_yaml, run_cli, tmp_path, capsys
+):
+    base = baseline_run(tmp_path, passed=True)
+    suite = write_yaml(SUITE.replace("threshold: 1.0", "threshold: 0").replace("PATTERN", "^no$"))
+    assert run_cli("run", str(suite), "--provider", "fake", "--baseline", str(base.path)) == 1
+    captured = capsys.readouterr()
+    assert "Gate: PASS" in captured.out
+    assert "Baseline: FAIL - 6 case(s) that passed in baseline now fail:" in captured.out
+    assert "  - a / one: pass/fail changed" in captured.out
+    assert "warning: baseline is from suite 'demo', this run is 'CLI Demo'" in captured.err
+
+
+def test_baseline_gate_ignores_improvements(write_yaml, run_cli, tmp_path, capsys):
+    base = baseline_run(tmp_path, passed=False)
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    assert run_cli("run", str(suite), "--provider", "fake", "--baseline", str(base.path)) == 0
+    assert "Baseline: PASS" in capsys.readouterr().out
+
+
+def test_baseline_gate_only_checks_selected_variants(write_yaml, run_cli, tmp_path, capsys):
+    base = baseline_run(tmp_path, passed=True)
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    args = ("run", str(suite), "--provider", "fake", "--variants", "a")
+    assert run_cli(*args, "--baseline", str(base.path)) == 0
+    out = capsys.readouterr().out
+    assert "no regressions against baseline (3 cases compared)" in out
+    assert "(3 baseline case(s) not in this run)" in out
+
+
+def test_bad_baseline_fails_before_any_request(write_yaml, run_cli, tmp_path, capsys):
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    assert run_cli("run", str(suite), "--provider", "fake", "--baseline", str(tmp_path)) == 2
+    assert "does not look like a run directory" in capsys.readouterr().err
+
+    other = baseline_run(tmp_path, passed=True, variants=("zzz",))
+    assert run_cli("run", str(suite), "--provider", "fake", "--baseline", str(other.path)) == 2
+    err = capsys.readouterr().err
+    assert "shares no (variant, case id) pairs with this run" in err
+    assert "variants: zzz" in err
+    assert not (tmp_path / "runs").exists()

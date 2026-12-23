@@ -1,6 +1,6 @@
 from conftest import make_result, make_run
 
-from llmevals.compare import compare_runs, format_comparison
+from llmevals.compare import baseline_gate_message, compare_runs, format_comparison
 
 
 def test_compare_classifies_each_case(tmp_path):
@@ -43,3 +43,19 @@ def test_identical_runs_have_no_changes(tmp_path):
     assert comparison.regressions == comparison.improvements == []
     assert comparison.unchanged == 2
     assert "Regressions (0):\n  none" in format_comparison(comparison)
+
+
+def test_baseline_gate_message(tmp_path):
+    base = make_run(
+        tmp_path / "base",
+        [make_result("a", "x", True), make_result("a", "y", True), make_result("b", "z", True)],
+    )
+    head = make_run(tmp_path / "head", [make_result("a", "x", True), make_result("a", "y", False)])
+    text = baseline_gate_message(compare_runs(base, head))
+    assert text == (
+        "Baseline: FAIL - 1 case(s) that passed in base now fail:\n"
+        "  - a / y: exact_match 1.00 -> 0.00 (r)\n"
+        "  (1 baseline case(s) not in this run)"
+    )
+    same = baseline_gate_message(compare_runs(head, head))
+    assert same == "Baseline: PASS - no regressions against head (2 cases compared)"

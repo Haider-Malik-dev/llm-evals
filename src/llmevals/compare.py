@@ -55,6 +55,23 @@ def compare_runs(base: Run, head: Run) -> Comparison:
     return comparison
 
 
+def baseline_gate_message(comparison: Comparison) -> str:
+    """One-line verdict for `run --baseline`, followed by the regressions if there are any."""
+    base_id = comparison.base.meta.run_id
+    compared = len(comparison.regressions) + len(comparison.improvements) + comparison.unchanged
+    if comparison.regressions:
+        lines = [
+            f"Baseline: FAIL - {len(comparison.regressions)} case(s) that passed in {base_id} "
+            "now fail:"
+        ]
+        lines += [f"  - {change.describe()}" for change in comparison.regressions]
+    else:
+        lines = [f"Baseline: PASS - no regressions against {base_id} ({compared} cases compared)"]
+    if comparison.only_in_base:
+        lines.append(f"  ({len(comparison.only_in_base)} baseline case(s) not in this run)")
+    return "\n".join(lines)
+
+
 def format_comparison(comparison: Comparison) -> str:
     base, head = comparison.base.meta, comparison.head.meta
     lines = [
