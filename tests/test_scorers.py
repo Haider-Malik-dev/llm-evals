@@ -228,6 +228,24 @@ def test_numeric_tolerance_boundaries():
     assert score("numeric", "1,234,567", 1234567).value == 1.0
 
 
+@pytest.mark.parametrize(
+    ("output", "expected", "tolerance"),
+    [("19.99", 20, 0.01), ("1.01", 1, 0.01), ("1.1", 1, 0.1), ("12345678.90", 12345678.91, 0.01)],
+)
+def test_numeric_gap_equal_to_the_tolerance_passes(output, expected, tolerance):
+    # As floats, 20 - 19.99 is 0.010000000000001563, so this used to fail with the reason
+    # "off by 0.01, tolerance 0.01".
+    assert score("numeric", output, expected, tolerance=tolerance).value == 1.0
+
+
+def test_numeric_relative_tolerance_is_a_share_of_expected():
+    # It used to be a share of whichever number was larger, so 190 was within 50% of 100.
+    assert score("numeric", "150", 100, tolerance=0.5, relative=True).value == 1.0
+    assert score("numeric", "50", 100, tolerance=0.5, relative=True).value == 1.0
+    assert score("numeric", "190", 100, tolerance=0.5, relative=True).value == 0.0
+    assert score("numeric", "-111", -100, tolerance=0.1, relative=True).value == 0.0
+
+
 def test_numeric_failure_reason_shows_the_gap():
     result = score("numeric", "36.25", 36.2, tolerance=0.01)
     assert result.reason == "got 36.25, expected 36.2 (off by 0.05, tolerance 0.01)"

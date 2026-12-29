@@ -176,7 +176,8 @@ still be graded on the label:
 **Numbers.** `numeric` reads `1,234.5`, `-0.25`, `.5` and `1.5e3`. A minus sign straight after
 a letter or digit is a hyphen, so `COVID-19` is 19 and `5-7` ends in 7; digits attached to a
 letter (`Q4`) are not a number; commas only count as thousands separators. `expected` can be a
-number or a string holding exactly one number (`"$3.50"`). When a model may add text after its
+number or a string holding exactly one number (`"$3.50"`). A gap equal to `tolerance` passes;
+with `relative: true` the tolerance is a share of `expected` (`0.05` for 5%). When a model may add text after its
 answer, `pattern: 'Answer:\s*(\S+)'` takes the number from the last match (its first group if
 it has one) instead of the last number in the output. A failure reason shows the gap, for
 example `got 36.25, expected 36.2 (off by 0.05, tolerance 0.01)`.

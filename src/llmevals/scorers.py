@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 import string
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import jsonschema
@@ -321,6 +321,13 @@ class Numeric(Scorer):
         text = last.group(1) if self.compiled.groups else last.group(0)
         return extract_last_number(text or ""), f"no number in matched text {last.group(0)!r}"
 
+    def _within_tolerance(self, actual: float, expected: float) -> bool:
+        # Decimal, because as floats 20 - 19.99 comes out slightly larger than 0.01.
+        got, want, allowed = (Decimal(str(n)) for n in (actual, expected, self.tolerance))
+        if self.relative:
+            allowed *= abs(want)
+        return abs(got - want) <= allowed
+
     def score(self, output: str, case: Case) -> Score:
         expected = _expected_number(case.expected)
         if expected is None:
@@ -328,10 +335,7 @@ class Numeric(Scorer):
         actual, missing_reason = self._actual(output)
         if actual is None:
             return Score(0.0, missing_reason)
-        if self.relative:
-            ok = math.isclose(actual, expected, rel_tol=self.tolerance)
-        else:
-            ok = abs(actual - expected) <= self.tolerance
+        ok = self._within_tolerance(actual, expected)
         reason = f"got {_fmt_number(actual)}, expected {_fmt_number(expected)}"
         if not ok:
             kind = "relative tolerance" if self.relative else "tolerance"
