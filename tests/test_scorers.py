@@ -29,6 +29,14 @@ def test_contains_falls_back_to_expected():
     assert score("contains", "the capital is Lyon", "Paris").value == 0.0
 
 
+def test_contains_accepts_a_single_number():
+    # `expected: 42` used to fail every case with "'int' object is not iterable".
+    assert score("contains", "The answer is 42.", 42).value == 1.0
+    assert score("contains", "The answer is 41.", 42).reason == "missing: 42"
+    assert score("contains", "It costs 3.5 euros", values=3.5).value == 1.0
+    assert score("not_contains", "Copyright 2024", values=2024).value == 0.0
+
+
 def test_not_contains():
     assert score("not_contains", "Sure thing", values=["Here is a summary"]).value == 1.0
     bad = score("not_contains", "HERE IS A SUMMARY: ...", values=["here is a summary"])

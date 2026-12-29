@@ -4,6 +4,7 @@ import json
 import math
 import re
 import string
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -62,7 +63,9 @@ class ExactMatch(Scorer):
 
 
 def _find(output: str, needles: Any, case_sensitive: bool) -> tuple[list[str], list[str]]:
-    needles = [needles] if isinstance(needles, str) else [str(n) for n in needles]
+    if isinstance(needles, str) or not isinstance(needles, Iterable):
+        needles = [needles]  # a single value, such as `expected: 42`
+    needles = [str(n) for n in needles]
     haystack = output if case_sensitive else output.casefold()
     found = [n for n in needles if (n if case_sensitive else n.casefold()) in haystack]
     return found, [n for n in needles if n not in found]
