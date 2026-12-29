@@ -267,6 +267,7 @@ _NUMBER = re.compile(
 
 
 def find_numbers(text: str) -> list[float]:
+    text = text.replace("\u2212", "-")  # models often write a typographic minus sign
     return [float(match.replace(",", "")) for match in _NUMBER.findall(text)]
 
 

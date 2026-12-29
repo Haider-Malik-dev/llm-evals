@@ -196,6 +196,8 @@ def test_json_fields_partial_credit():
         ("Answer: 1,234.5", 1234.5),
         ("from -3 we add 10 to get 7.", 7.0),
         ("it is -0.25", -0.25),
+        ("it is \u22120.25", -0.25),  # the typographic minus sign
+        ("5\u22127 days", 7.0),
         ("no digits here", None),
         ("about 1.5e3 grams", 1500.0),
         ("a ratio of 2E-2", 0.02),

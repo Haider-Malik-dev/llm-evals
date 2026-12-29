@@ -173,7 +173,8 @@ still be graded on the label:
   params: {pattern: 'Category:\s*(\w+)', group: 1}
 ```
 
-**Numbers.** `numeric` reads `1,234.5`, `-0.25`, `.5` and `1.5e3`. A minus sign straight after
+**Numbers.** `numeric` reads `1,234.5`, `-0.25`, `.5` and `1.5e3`, and takes the typographic
+minus (U+2212) for a minus sign. A minus sign straight after
 a letter or digit is a hyphen, so `COVID-19` is 19 and `5-7` ends in 7; digits attached to a
 letter (`Q4`) are not a number; commas only count as thousands separators. `expected` can be a
 number or a string holding exactly one number (`"$3.50"`). A gap equal to `tolerance` passes;
