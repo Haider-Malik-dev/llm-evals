@@ -62,6 +62,15 @@ def test_gate_failure_exits_1(write_yaml, run_cli, capsys):
     assert "Gate: FAIL - below 100%: a, b" in capsys.readouterr().out
 
 
+def test_failing_case_with_a_date_in_expected_is_reported(write_yaml, run_cli, tmp_path):
+    # Used to crash while writing the reports: a date object is not JSON serialisable.
+    text = SUITE.replace("vars: {n: 1}", "vars: {n: 1}, expected: {d: 2026-03-04}")
+    suite = write_yaml(text.replace("PATTERN", "^never$"))
+    assert run_cli("run", str(suite), "--provider", "fake", "--no-cache") == 1
+    [run_dir] = (tmp_path / "runs").iterdir()
+    assert '{"d": "2026-03-04"}' in (run_dir / "summary.md").read_text(encoding="utf-8")
+
+
 def test_unknown_variant_exits_2(write_yaml, run_cli, capsys):
     suite = write_yaml(SUITE.replace("PATTERN", "x"))
     assert run_cli("run", str(suite), "--provider", "fake", "--variants", "a,zzz") == 2

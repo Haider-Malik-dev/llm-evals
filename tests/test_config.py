@@ -95,5 +95,19 @@ def test_unreadable_or_malformed_files(write_yaml, tmp_path):
         load_suite(write_yaml("- just\n- a list\n"))
 
 
+def test_unquoted_dates_stay_as_written(write_yaml):
+    # YAML reads 2026-03-04 as a date object, which never equals the text a model returns.
+    suite = load_suite(
+        write_yaml(
+            VALID.replace("text: hello", "text: 2026-03-04").replace(
+                "expected: bonjour", "expected: {due: 2026-03-04, at: 2026-03-04T10:00:00Z}"
+            )
+        )
+    )
+    [case] = suite.cases
+    assert case.expected == {"due": "2026-03-04", "at": "2026-03-04T10:00:00Z"}
+    assert suite.variants[0].render(case.vars)[1] == "Translate: 2026-03-04"
+
+
 def test_variant_without_system_prompt():
     assert Variant(name="v", template="{{ x }}!").render({"x": "hi"}) == (None, "hi!")

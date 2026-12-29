@@ -21,6 +21,17 @@ UNSUPPORTED_PARAMS = ("temperature", "top_p", "top_k")
 _jinja = Environment(undefined=StrictUndefined, autoescape=False)
 
 
+class _SuiteLoader(yaml.SafeLoader):
+    """Keeps an unquoted 2026-03-04 as text. YAML would turn it into a date object, which never
+    equals the string in a model's reply and can't be written to the JSON reports."""
+
+
+_SuiteLoader.yaml_implicit_resolvers = {
+    first_char: [(tag, regex) for tag, regex in resolvers if tag != "tag:yaml.org,2002:timestamp"]
+    for first_char, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+
 class SuiteError(Exception):
     """A suite file could not be loaded. The message is written for the person running the CLI."""
 
@@ -132,7 +143,8 @@ class Suite(_Strict):
 def load_suite(path: str | Path) -> Suite:
     path = Path(path)
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        # _SuiteLoader is a SafeLoader, so this builds plain data only.
+        data = yaml.load(path.read_text(encoding="utf-8"), Loader=_SuiteLoader)
     except OSError as exc:
         raise SuiteError(f"cannot read {path}: {exc.strerror}") from exc
     except yaml.YAMLError as exc:
