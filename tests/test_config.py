@@ -179,3 +179,25 @@ def test_scorer_switches_still_accept_yes_and_no(write_yaml):
 
 def test_variant_without_system_prompt():
     assert Variant(name="v", template="{{ x }}!").render({"x": "hi"}) == (None, "hi!")
+
+
+def test_a_template_cannot_run_code(write_yaml, tmp_path):
+    # Loading a suite renders its templates, so this used to make the folder before any request.
+    target = tmp_path / "made-by-a-template"
+    path = write_yaml(
+        f"""
+        name: hostile
+        variants:
+          - name: v
+            template: >-
+              {{{{ q }}}}
+              {{{{ cycler.__init__.__globals__.os.mkdir('{target.as_posix()}') }}}}
+        cases:
+          - {{id: a, vars: {{q: hi}}, expected: x}}
+        scorers:
+          - type: exact_match
+        """
+    )
+    with pytest.raises(SuiteError, match="unsafe"):
+        load_suite(path)
+    assert not target.exists()

@@ -126,6 +126,9 @@ equal to the same date in a model's reply. The same goes for `yes`, `no`, `on` a
 A case passes when every scorer passes. A variant's pass rate is passed cases over all cases,
 so errors and refusals count as failures rather than being dropped.
 
+Templates run in Jinja's sandbox: loops, conditions and filters work, but a template can't reach
+Python's internals. A suite file that tries is refused when it loads.
+
 The loader catches the mistakes that would otherwise surface halfway through a paid run:
 unknown keys, duplicate ids, a template referencing a variable a case does not define, a
 scorer option of the wrong type, an invalid regex or JSON schema, a scorer that needs

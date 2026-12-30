@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from jinja2 import Environment, StrictUndefined, Template, TemplateError
+from jinja2 import StrictUndefined, Template, TemplateError
+from jinja2.sandbox import SandboxedEnvironment
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from llmevals.provider import Effort, default_model
@@ -16,8 +17,10 @@ from llmevals.scorers import build_scorer
 UNSUPPORTED_PARAMS = ("temperature", "top_p", "top_k")
 
 # Prompts are plain text, not HTML, so no autoescaping. StrictUndefined turns a misspelt
-# variable into an error instead of an empty string in the prompt.
-_jinja = Environment(undefined=StrictUndefined, autoescape=False)
+# variable into an error instead of an empty string in the prompt. The sandbox keeps a template
+# to text: in a plain Environment it can reach Python's os module and run commands, and suites
+# are rendered as soon as they load, which in CI is often a file from someone's pull request.
+_jinja = SandboxedEnvironment(undefined=StrictUndefined, autoescape=False)
 
 
 class _SuiteLoader(yaml.SafeLoader):
