@@ -398,3 +398,15 @@ def test_curly_quotes_match_in_exact_match_json_fields_and_a_regex_group():
     assert score("json_fields", json.dumps({"note": reply}), {"note": "it's fine"}).value == 1.0
     assert score("regex", f"Note: {reply}", "it's fine", pattern="Note: (.+)", group=1).value == 1.0
     assert score("exact_match", "It's fine", reply).value == 0.0  # the suite asks for the curly one
+
+
+def test_json_fields_ignores_case_inside_lists_and_objects():
+    # Only text at the top level was compared without case, so ["billing"] failed ["Billing"].
+    expected = {"tags": ["Billing", "Refund"], "customer": {"name": "Ada King", "vip": True}}
+    reply = '{"tags": ["billing", "refund"], "customer": {"name": "ada  king", "vip": true}}'
+    assert score("json_fields", reply, expected).value == 1.0
+    assert score("json_fields", reply, expected, case_sensitive=True).value == 0.0
+    swapped = '{"tags": ["refund", "billing"], "customer": {"name": "ada king", "vip": 1}}'
+    result = score("json_fields", swapped, expected)
+    assert result.value == 0.0  # order still counts, and 1 is still not true
+    assert "tags" in result.reason and "customer" in result.reason

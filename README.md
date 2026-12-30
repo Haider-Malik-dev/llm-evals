@@ -160,7 +160,7 @@ report next to a failing case.
 | `regex` | `pattern`, `ignore_case`, `multiline`, `dotall`, `fullmatch`, `negate`, `group`, `case_sensitive` | 1 if the pattern matches anywhere; see below for the options |
 | `json_valid` | `allow_fence` | 1 if the output parses as JSON (a single markdown code fence is tolerated) |
 | `json_schema` | `schema`, `check_formats`, `allow_fence` | 1 if the JSON validates, `format` keywords included; reason names the failing path |
-| `json_fields` | `fields`, `case_sensitive`, `allow_fence` | share of `expected`'s fields that match the output |
+| `json_fields` | `fields`, `case_sensitive`, `allow_fence` | share of `expected`'s fields that match the output; text is compared without case, inside lists and objects too |
 | `numeric` | `tolerance`, `relative`, `pattern` | 1 if the last number in the output (or in the last match of `pattern`) is within tolerance of `expected` |
 | `llm_judge` | `rubric`, `model`, `effort` (default `low`), `max_tokens` | Claude grades 1-5 against the rubric, mapped to 0, 0.25, ... 1. Passes at 4/5 by default |
 

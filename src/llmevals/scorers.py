@@ -267,15 +267,20 @@ class JsonSchema(Scorer):
         return Score(0.0, f"{len(errors)} schema error(s); {where}: {worst.message}")
 
 
-def _same_json(actual: Any, expected: Any) -> bool:
+def _same_json(actual: Any, expected: Any, case_sensitive: bool) -> bool:
+    if isinstance(actual, str) and isinstance(expected, str):
+        actual = normalise(_plain_quotes(actual, expected), case_sensitive)
+        return actual == normalise(expected, case_sensitive)
     # In Python True == 1 and False == 0; in JSON they are different values.
     if isinstance(actual, bool) or isinstance(expected, bool):
         return actual is expected
     if isinstance(actual, list) and isinstance(expected, list):
-        return len(actual) == len(expected) and all(map(_same_json, actual, expected))
+        return len(actual) == len(expected) and all(
+            _same_json(a, e, case_sensitive) for a, e in zip(actual, expected, strict=True)
+        )
     if isinstance(actual, dict) and isinstance(expected, dict):
         return actual.keys() == expected.keys() and all(
-            _same_json(value, expected[key]) for key, value in actual.items()
+            _same_json(value, expected[key], case_sensitive) for key, value in actual.items()
         )
     return actual == expected
 
@@ -291,12 +296,6 @@ class JsonFields(Scorer):
 
     def expected_problem(self, expected: Any) -> str | None:
         return None if isinstance(expected, dict) else "'expected' has to be a mapping of fields"
-
-    def _equal(self, actual: Any, expected: Any) -> bool:
-        if isinstance(actual, str) and isinstance(expected, str):
-            actual = normalise(_plain_quotes(actual, expected), self.case_sensitive)
-            expected = normalise(expected, self.case_sensitive)
-        return _same_json(actual, expected)
 
     def score(self, output: str, case: Case) -> Score:
         expected = case.expected
@@ -314,7 +313,7 @@ class JsonFields(Scorer):
         for key in keys:
             if key not in data:
                 misses.append(f"{key}: missing")
-            elif not self._equal(data[key], expected.get(key)):
+            elif not _same_json(data[key], expected.get(key), self.case_sensitive):
                 misses.append(f"{key}: expected {expected.get(key)!r}, got {data[key]!r}")
         value = (len(keys) - len(misses)) / len(keys) if keys else 1.0
         return Score(value, "; ".join(misses) or "all fields match")
