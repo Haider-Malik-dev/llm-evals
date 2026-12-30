@@ -220,6 +220,19 @@ class JsonSchema(Scorer):
         return Score(0.0, f"{len(errors)} schema error(s); {where}: {worst.message}")
 
 
+def _same_json(actual: Any, expected: Any) -> bool:
+    # In Python True == 1 and False == 0; in JSON they are different values.
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual is expected
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(map(_same_json, actual, expected))
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            _same_json(value, expected[key]) for key, value in actual.items()
+        )
+    return actual == expected
+
+
 @dataclass
 class JsonFields(Scorer):
     """Checks the output's fields against an expected mapping; the score is the share that match."""
@@ -233,7 +246,7 @@ class JsonFields(Scorer):
         if isinstance(actual, str) and isinstance(expected, str):
             actual = normalise(actual, self.case_sensitive)
             expected = normalise(expected, self.case_sensitive)
-        return actual == expected
+        return _same_json(actual, expected)
 
     def score(self, output: str, case: Case) -> Score:
         expected = case.expected

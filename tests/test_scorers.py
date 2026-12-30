@@ -180,6 +180,24 @@ def test_json_schema_counts_every_error_and_reports_the_best_one():
     )
 
 
+@pytest.mark.parametrize(
+    ("actual", "expected", "same"),
+    [
+        (1, True, False),
+        (False, 0, False),
+        ([0, 1], [False, 1], False),
+        ({"paid": 1}, {"paid": True}, False),
+        ([1], [1, 2], False),
+        (True, True, True),
+        (12, 12.0, True),
+        ({"tags": ["a"], "paid": False}, {"paid": False, "tags": ["a"]}, True),
+    ],
+)
+def test_json_fields_tells_booleans_from_numbers(actual, expected, same):
+    result = score("json_fields", json.dumps({"field": actual}), {"field": expected})
+    assert result.value == (1.0 if same else 0.0)
+
+
 def test_json_fields_partial_credit():
     expected = {"category": "billing", "priority": "high", "amount": 12.5}
     output = json.dumps({"category": "Billing", "priority": "low"})
