@@ -90,8 +90,9 @@ def percentile(values: list[float], pct: float) -> float | None:
 
 
 def sum_costs(costs: list[float | None]) -> float | None:
+    """The total, or None if any part is unknown: a partial sum would look like the whole."""
     known = [c for c in costs if c is not None]
-    return sum(known) if known else None
+    return sum(known) if known and len(known) == len(costs) else None
 
 
 @dataclass
@@ -127,6 +128,9 @@ def summarize(results: list[CaseResult], scorers: list[str]) -> list[VariantSumm
             for score in row.scores:
                 if score.passed and score.scorer in scorer_passes:
                     scorer_passes[score.scorer] += 1
+        # A call that failed has no cost and no tokens. Tokens without a cost mean the model has
+        # no known price.
+        costs = [r.cost_usd for r in rows if r.cost_usd is not None or r.input_tokens]
         latencies = [r.latency_ms for r in rows if r.latency_ms is not None]
         summaries.append(
             VariantSummary(
@@ -137,7 +141,7 @@ def summarize(results: list[CaseResult], scorers: list[str]) -> list[VariantSumm
                 refusals=sum(r.refusal_category is not None for r in rows),
                 cache_hits=sum(r.cached for r in rows),
                 scorer_pass_rates={s: n / len(rows) for s, n in scorer_passes.items()},
-                cost_usd=sum_costs([r.cost_usd for r in rows]),
+                cost_usd=sum_costs(costs),
                 latency_p50_ms=percentile(latencies, 50),
                 latency_p95_ms=percentile(latencies, 95),
                 input_tokens=sum(r.input_tokens for r in rows),

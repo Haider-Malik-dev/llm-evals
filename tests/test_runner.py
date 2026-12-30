@@ -6,6 +6,7 @@ from conftest import make_suite
 
 from llmevals.pricing import estimate_cost
 from llmevals.provider import Completion, FakeProvider, ProviderError, Request
+from llmevals.results import summarize
 from llmevals.runner import run_suite
 from llmevals.scorers import ExactMatch
 
@@ -124,3 +125,34 @@ async def test_judge_cost_is_added_to_case_cost(monkeypatch):
     assert result.passed and result.scores[0].value == 1.0
     generation_only = estimate_cost("claude-opus-5-5", result.input_tokens, result.output_tokens)
     assert result.cost_usd > generation_only
+
+
+@pytest.mark.parametrize(
+    ("model", "judge_model"),
+    [("claude-unpriced", "claude-opus-5-5"), ("claude-opus-5-5", "claude-unpriced")],
+)
+async def test_cost_is_unknown_when_either_model_has_no_price(model, judge_model):
+    # The report used to show the priced half on its own, as if it were the whole cost.
+    def respond(request: Request) -> str:
+        if request.output_schema:
+            return json.dumps({"reasoning": "fine", "score": 5})
+        return "a summary"
+
+    judge = {"type": "llm_judge", "params": {"rubric": "ok?", "model": judge_model}}
+    suite = make_suite(scorers=[judge, {"type": "contains", "params": {"values": "summary"}}])
+    results = await run_suite(suite, FakeProvider(respond), model=model)
+
+    assert [r.cost_usd for r in results] == [None, None]
+    [summary] = summarize(results, ["llm_judge"])
+    assert summary.cost_usd is None and summary.passed == 2
+
+
+async def test_failed_calls_do_not_hide_the_cost_of_the_others():
+    def flaky(request: Request) -> str:
+        if "2+2" in request.prompt:
+            raise ProviderError("rate_limited", "slow down")
+        return answer(request)
+
+    results = await run_suite(make_suite(), FakeProvider(flaky), model="claude-opus-5-5")
+    [summary] = summarize(results, ["exact_match"])
+    assert summary.cost_usd == results[0].cost_usd > 0

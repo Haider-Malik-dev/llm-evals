@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 class Score:
     value: float  # always in [0, 1]
     reason: str = ""
-    cost_usd: float | None = None
+    cost_usd: float | None = 0.0  # None when the scorer called a model with no known price
 
 
 class Scorer:

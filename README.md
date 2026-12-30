@@ -385,9 +385,10 @@ left at the model default; `effort` is the only cost/quality dial.
   sample and is reported like a real regression. In CI the response cache usually starts empty,
   so every case is a fresh sample.
 - Costs are estimates from list prices in `pricing.py`. They ignore prompt caching discounts
-  and batch pricing, and they include calls served from the local cache. When a fallback model
-  serves a request, the whole call is priced at that model's rate rather than split per
-  iteration using `usage.iterations`.
+  and batch pricing, and they include calls served from the local cache. If any call in a
+  variant used a model that isn't in the price table, the variant's cost shows as `n/a` rather
+  than a partial sum. When a fallback model serves a request, the whole call is priced at that
+  model's rate rather than split per iteration using `usage.iterations`.
 - The cache never expires. Delete `.llmevals-cache.sqlite3` to reset it. Two identical requests
   in flight at the same moment will both miss.
 - `compare` and `--baseline` match by variant name and case id, so renaming a case shows up as
