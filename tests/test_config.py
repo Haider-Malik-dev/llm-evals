@@ -4,6 +4,7 @@ import pytest
 from conftest import make_suite
 
 from llmevals.config import SuiteError, Variant, load_suite
+from llmevals.scorers import build_scorer
 
 SUITES_DIR = Path(__file__).parent.parent / "suites"
 
@@ -150,6 +151,30 @@ def test_unquoted_dates_stay_as_written(write_yaml):
     [case] = suite.cases
     assert case.expected == {"due": "2026-03-04", "at": "2026-03-04T10:00:00Z"}
     assert suite.variants[0].render(case.vars)[1] == "Translate: 2026-03-04"
+
+
+def test_unquoted_yes_and_no_stay_as_written(write_yaml):
+    suite = load_suite(
+        write_yaml(
+            VALID.replace("text: hello", "text: NO").replace(
+                "expected: bonjour",
+                "expected: {refund: yes, alerts: off, paid: true, title: true story}",
+            )
+        )
+    )
+    [case] = suite.cases
+    assert case.expected == {"refund": "yes", "alerts": "off", "paid": True, "title": "true story"}
+    # The country code used to reach the prompt as "False".
+    assert suite.variants[0].render(case.vars)[1] == "Translate: NO"
+
+
+def test_scorer_switches_still_accept_yes_and_no(write_yaml):
+    text = VALID.replace(
+        "  - type: exact_match", "  - type: exact_match\n    params: {case_sensitive: SWITCH}"
+    )
+    for word, expected in (("yes", True), ("no", False), ("false", False)):
+        [spec] = load_suite(write_yaml(text.replace("SWITCH", word))).scorers
+        assert build_scorer(spec.type, spec.params).case_sensitive is expected
 
 
 def test_variant_without_system_prompt():

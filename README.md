@@ -120,7 +120,8 @@ scorers:
 ```
 
 Dates don't need quotes: `2026-03-04` is read as text in `vars` and `expected`, so it compares
-equal to the same date in a model's reply.
+equal to the same date in a model's reply. The same goes for `yes`, `no`, `on` and `off`. Only
+`true` and `false` are booleans, so use those for a variable that a template tests with `{% if %}`.
 
 A case passes when every scorer passes. A variant's pass rate is passed cases over all cases,
 so errors and refusals count as failures rather than being dropped.

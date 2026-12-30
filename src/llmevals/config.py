@@ -1,3 +1,4 @@
+import re
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
@@ -20,14 +21,26 @@ _jinja = Environment(undefined=StrictUndefined, autoescape=False)
 
 
 class _SuiteLoader(yaml.SafeLoader):
-    """Keeps an unquoted 2026-03-04 as text. YAML would turn it into a date object, which never
-    equals the string in a model's reply and can't be written to the JSON reports."""
+    """Keeps some unquoted values as the text they look like.
+
+    YAML would turn 2026-03-04 into a date object, which never equals the string in a model's
+    reply and can't be written to the JSON reports. PyYAML also follows YAML 1.1, where yes, no,
+    on and off are booleans, so `expected: yes` could never match a model that answers "yes".
+    """
 
 
+_BOOL_TAG = "tag:yaml.org,2002:bool"
 _SuiteLoader.yaml_implicit_resolvers = {
-    first_char: [(tag, regex) for tag, regex in resolvers if tag != "tag:yaml.org,2002:timestamp"]
+    first_char: [
+        (tag, regex)
+        for tag, regex in resolvers
+        if tag not in (_BOOL_TAG, "tag:yaml.org,2002:timestamp")
+    ]
     for first_char, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
 }
+_SuiteLoader.add_implicit_resolver(
+    _BOOL_TAG, re.compile("^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF")
+)
 
 
 class SuiteError(Exception):
