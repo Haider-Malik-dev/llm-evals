@@ -4,14 +4,14 @@ import json
 import re
 import string
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, get_type_hints
 
 import jsonschema
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from llmevals.provider import Provider, Request, default_model
+from llmevals.provider import Effort, Provider, Request, default_model
 
 if TYPE_CHECKING:
     from llmevals.config import Case
@@ -25,10 +25,15 @@ class Score:
 
 
 class Scorer:
-    """Scorers are dataclasses, so their fields are exactly the `params` a suite can set."""
+    """Scorers are dataclasses, so their init fields are exactly the `params` a suite can set.
+    `build_scorer` checks each value against the field's type."""
 
     default_pass_at: ClassVar[float] = 1.0
     requires_expected: ClassVar[bool] = False
+
+    def expected_problem(self, expected: Any) -> str | None:
+        """Why this scorer can never pass a case with this `expected`, if that is so."""
+        return None
 
     def score(self, output: str, case: Case) -> Score:
         raise NotImplementedError
@@ -62,6 +67,10 @@ class ExactMatch(Scorer):
         return Score(0.0, f"expected {expected!r}, got {actual[:80]!r}")
 
 
+# Values to look for can be numbers or booleans too; they are compared as text.
+Needle = str | int | float | bool
+
+
 def _find(output: str, needles: Any, case_sensitive: bool) -> tuple[list[str], list[str]]:
     if isinstance(needles, str) or not isinstance(needles, Iterable):
         needles = [needles]  # a single value, such as `expected: 42`
@@ -75,7 +84,7 @@ def _find(output: str, needles: Any, case_sensitive: bool) -> tuple[list[str], l
 class Contains(Scorer):
     """Fraction of `values` found in the output; uses the case's `expected` if values is unset."""
 
-    values: list[str] | str | None = None
+    values: list[Needle] | Needle | None = None
     case_sensitive: bool = False
 
     @property
@@ -91,7 +100,7 @@ class Contains(Scorer):
 
 @dataclass
 class NotContains(Scorer):
-    values: list[str] | str
+    values: list[Needle] | Needle
     case_sensitive: bool = False
 
     def score(self, output: str, case: Case) -> Score:
@@ -248,6 +257,9 @@ class JsonFields(Scorer):
     case_sensitive: bool = False
     allow_fence: bool = True
 
+    def expected_problem(self, expected: Any) -> str | None:
+        return None if isinstance(expected, dict) else "'expected' has to be a mapping of fields"
+
     def _equal(self, actual: Any, expected: Any) -> bool:
         if isinstance(actual, str) and isinstance(expected, str):
             actual = normalise(actual, self.case_sensitive)
@@ -331,6 +343,11 @@ class Numeric(Scorer):
         if self.pattern is not None:
             self.compiled = compile_pattern(self.pattern)
 
+    def expected_problem(self, expected: Any) -> str | None:
+        if _expected_number(expected) is None:
+            return f"'expected' has to be a number, got {expected!r}"
+        return None
+
     def _actual(self, output: str) -> tuple[float | None, str]:
         if self.compiled is None:
             return extract_last_number(output), "no number in output"
@@ -405,9 +422,9 @@ class LLMJudge(Scorer):
     default_pass_at: ClassVar[float] = 0.75  # 4 out of 5
     rubric: str
     model: str | None = None
-    effort: str = "low"
-    max_tokens: int = 4096
-    provider: Provider | None = field(default=None, repr=False)
+    effort: Effort = "low"
+    max_tokens: Annotated[int, Field(gt=0)] = 4096
+    provider: Provider | None = field(init=False, default=None, repr=False)
 
     def build_prompt(self, output: str, case: Case) -> str:
         inputs = "\n".join(f"{key}: {value}" for key, value in case.vars.items()) or "(none)"
@@ -455,12 +472,32 @@ SCORERS: dict[str, type[Scorer]] = {
 }
 
 
+def _check_params(cls: type[Scorer], params: dict[str, Any]) -> dict[str, Any]:
+    """Validate the params this scorer knows; unknown names are left for its constructor."""
+    hints = get_type_hints(cls, include_extras=True)
+    known = {f.name for f in fields(cls) if f.init}
+    checked = dict(params)
+    problems = []
+    for name in known & params.keys():
+        try:
+            checked[name] = TypeAdapter(hints[name]).validate_python(params[name])
+        except ValidationError as exc:
+            problems.append(f"{name}: {exc.errors()[0]['msg']}")
+    if problems:
+        raise ValueError("; ".join(sorted(problems)))
+    return checked
+
+
 def build_scorer(
     scorer_type: str, params: dict[str, Any], provider: Provider | None = None
 ) -> Scorer:
     cls = SCORERS.get(scorer_type)
     if cls is None:
         raise ValueError(f"unknown scorer '{scorer_type}' (available: {', '.join(SCORERS)})")
+    try:
+        params = _check_params(cls, params)
+    except ValueError as exc:
+        raise ValueError(f"bad params for scorer '{scorer_type}': {exc}") from exc
     try:
         scorer = cls(**params)
     except TypeError as exc:

@@ -86,6 +86,49 @@ def test_scorer_problems_are_load_errors(write_yaml):
         load_suite(write_yaml(VALID.replace("    expected: bonjour\n", "")))
 
 
+@pytest.mark.parametrize(
+    ("scorer", "message"),
+    [
+        ({"type": "llm_judge", "params": {"rubric": "ok?", "effort": "extreme"}}, "effort: "),
+        ({"type": "llm_judge", "params": {"rubric": "ok?", "max_tokens": -5}}, "max_tokens: "),
+        ({"type": "llm_judge", "params": {"rubric": None}}, "rubric: "),
+        ({"type": "llm_judge", "params": {"rubric": "ok?", "provider": "x"}}, "provider"),
+        ({"type": "json_fields", "params": {"fields": "priority"}}, "fields: "),
+        ({"type": "regex", "params": {"pattern": "x", "ignore_case": "maybe"}}, "ignore_case: "),
+        ({"type": "not_contains", "params": {"values": None}}, "values: "),
+    ],
+)
+def test_wrong_scorer_params_are_load_errors(scorer, message):
+    # These used to load, and then failed every case after its request had been paid for.
+    with pytest.raises(ValueError, match=f"bad params for scorer '{scorer['type']}': .*{message}"):
+        make_suite(scorers=[scorer])
+
+
+def test_scorer_params_accept_the_documented_forms():
+    make_suite(
+        scorers=[
+            {"type": "contains", "params": {"values": [42, 1.5, True, "x"]}},
+            {"type": "not_contains", "params": {"values": 42}},
+            {"type": "numeric", "params": {"tolerance": 1}},
+            {"type": "regex", "params": {"pattern": "(x)", "group": 1}},
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("scorer", "expected", "message"),
+    [
+        ("json_fields", "billing", "has to be a mapping"),
+        ("numeric", "about twelve", "has to be a number, got 'about twelve'"),
+        ("numeric", True, "has to be a number, got True"),
+    ],
+)
+def test_expected_a_scorer_cannot_use_is_a_load_error(scorer, expected, message):
+    cases = [{"id": "a", "vars": {"q": "1"}, "expected": expected}]
+    with pytest.raises(ValueError, match=f"scorer '{scorer}', case 'a': .*{message}"):
+        make_suite(cases=cases, scorers=[{"type": scorer}])
+
+
 def test_unreadable_or_malformed_files(write_yaml, tmp_path):
     with pytest.raises(SuiteError, match="cannot read"):
         load_suite(tmp_path / "missing.yaml")

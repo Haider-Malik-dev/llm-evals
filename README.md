@@ -126,9 +126,10 @@ A case passes when every scorer passes. A variant's pass rate is passed cases ov
 so errors and refusals count as failures rather than being dropped.
 
 The loader catches the mistakes that would otherwise surface halfway through a paid run:
-unknown keys, duplicate ids, a template referencing a variable a case does not define, an
-invalid regex or JSON schema, a scorer that needs `expected` on a case that has none, and
-`temperature` / `top_p` / `top_k` (current Claude models reject them; `effort` is the knob).
+unknown keys, duplicate ids, a template referencing a variable a case does not define, a
+scorer option of the wrong type, an invalid regex or JSON schema, a scorer that needs
+`expected` on a case that has none or can't use the one it has, and `temperature` / `top_p` /
+`top_k` (current Claude models reject them; `effort` is the knob).
 
 ```text
 $ llm-evals run broken.yaml

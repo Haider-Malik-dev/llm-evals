@@ -1,16 +1,14 @@
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import yaml
 from jinja2 import Environment, StrictUndefined, Template, TemplateError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from llmevals.provider import default_model
+from llmevals.provider import Effort, default_model
 from llmevals.scorers import build_scorer
-
-Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 # Current Claude models return a 400 for these, so fail at load time with a hint instead of
 # letting every case in the run error out.
@@ -134,6 +132,10 @@ class Suite(_Strict):
                         f"scorer '{spec.label}' needs 'expected' on every case; "
                         f"missing on: {', '.join(missing)}"
                     )
+            for case in self.cases:
+                problem = scorer.expected_problem(case.expected)
+                if problem:
+                    raise ValueError(f"scorer '{spec.label}', case '{case.id}': {problem}")
         return self
 
     def resolve_model(self, override: str | None = None) -> str:

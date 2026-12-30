@@ -5,13 +5,15 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import anthropic
 
 from llmevals.pricing import estimate_cost
 
 DEFAULT_MODEL = "claude-opus-5-5"
+
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 # Opting in means a policy refusal is retried on a fallback model inside the same API call,
 # so a single over-cautious decline doesn't show up as a failed case.
