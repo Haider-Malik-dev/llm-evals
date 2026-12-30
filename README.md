@@ -213,7 +213,7 @@ and are skipped without them.
 
 ```text
 llm-evals run SUITE [--variants a,b] [--cases id,id] [--tags tag,tag]
-                    [--concurrency 8] [--provider claude|fake]
+                    [--repeat N] [--concurrency 8] [--provider claude|fake]
                     [--model NAME] [--no-cache] [--cache-path PATH] [--out runs]
                     [--baseline RUN_DIR]
 llm-evals report RUN_DIR
@@ -227,6 +227,8 @@ llm-evals compare BASE_RUN HEAD_RUN [--fail-on-regression]
 - `run --cases` and `run --tags` run part of a suite, for example the one case you are fixing:
   `llm-evals run suites/ticket_triage.yaml --variants with_rubric --cases sso-changed`. With both,
   a case has to match both. The threshold then applies to the selected cases only.
+- `run --repeat N` asks every case N times and lists the ones that don't always go the same way
+  (see "Is it the prompt or the dice?" below).
 - `report` rebuilds the Markdown and HTML from an existing run, for example after changing the
   report template.
 - `compare` matches cases by variant and case id and lists the ones that flipped between pass
@@ -254,6 +256,35 @@ Exit codes: `0` success, `1` a variant is below the suite threshold, a case regr
 `--baseline`, or `compare` found regressions with `--fail-on-regression`, `2` bad input such as
 an invalid suite file, an unknown variant, a baseline that is not a run folder or is damaged, or
 an `--out` folder that can't be written to. These are all found before the first request.
+
+### Is it the prompt or the dice?
+
+A model doesn't give the same answer every time, so one run can't tell a case that broke from a
+case that fails now and then. `--repeat 5` asks each case five times. The pass rate then counts
+every try, and the summary and both reports name the cases that went both ways. From the fake
+provider, whose judge verdicts are canned and change with every try:
+
+```text
+$ llm-evals run suites/summarisation.yaml --provider fake --repeat 5 --variants plain
+50/50 tries
+| variant | pass rate | no_preamble | judge | errors | refusals | p50 ms | p95 ms | tokens in/out | est. cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| plain | 60.0% (30/50) | 100.0% | 60.0% | 0 | 0 | 37 | 55 | 6,060/248 | $0.1236 |
+
+Gate: FAIL - below 70%: plain
+Unstable: 9 of 10 cases passed on some tries and failed on others
+  - plain / orders-db-disk: passed 4 of 5
+  - plain / app-release: passed 2 of 5
+  ...
+```
+
+It costs N times as much. Each try has its own place in the cache, so going from `--repeat 3` to
+`--repeat 5` pays for two more tries, and a plain run afterwards is free. The judge is only asked
+again when the answer it grades is a different one.
+
+`compare` and `--baseline` count a repeated case as passed when more than half of its tries
+passed, and show both counts: `plain / bridge-closure (passed 0 of 1, was 3 of 5)`. Using
+`--repeat` for the baseline and for the run in CI keeps one unlucky answer from failing the build.
 
 ### Gating CI
 
@@ -309,6 +340,7 @@ variable is set, `run` appends:
 
 - a heading with the suite name, then the run id, model, provider, case count and cache hits
 - the same per-variant table the terminal shows, and the threshold gate line
+- with `--repeat`, how many cases were unstable
 - with `--baseline`, the baseline verdict and a table of the cases that regressed
 - a collapsed "Failing cases" section listing every failing case with the failing scorers'
   reasons, or the error or refusal category
@@ -342,13 +374,14 @@ Baseline: FAIL - 5 case(s) that passed in 20261223-213459-internal-summaries now
 ## Design decisions
 
 **Cache every call, keyed on everything that affects the output.** The key is a SHA-256 of
-model, system prompt, rendered prompt, `max_tokens`, effort and output schema, prefixed with the
-provider name so fake answers can never leak into a real run. Re-running a suite after editing
+model, system prompt, rendered prompt, `max_tokens`, effort, output schema and, from the second
+try of `--repeat` on, the number of the try. It is prefixed with the provider name so fake
+answers can never leak into a real run. Re-running a suite after editing
 one variant only pays for that variant. The judge's calls go through the same cache because the
 cache wraps the provider rather than living in the runner. Cached results keep the latency of
 the original call, so p50/p95 stay meaningful on a warm cache. The trade-off is that a cached
-run is not a fresh sample: the model is not deterministic, and `--no-cache` is how you measure
-run-to-run variance.
+run is not a fresh sample: the model is not deterministic. `--repeat` asks for more samples, and
+`--no-cache` always asks again.
 
 **Deterministic scorers first, the LLM judge only where nothing else works.** The judge costs
 money and time on every case, and it is itself a model with opinions. Formats, fields, numbers
@@ -398,11 +431,11 @@ left at the model default; `effort` is the only cost/quality dial.
 ## Limitations and next steps
 
 - Single-turn prompts only. No tool use, multi-turn conversations or images.
-- Small suites give noisy pass rates. There is no repeated sampling or confidence interval
-  yet; running each case several times with `--no-cache` and reporting variance is the obvious
-  next step. The same noise affects `--baseline`: a case near its pass mark can flip on a fresh
-  sample and is reported like a real regression. In CI the response cache usually starts empty,
-  so every case is a fresh sample.
+- Small suites give noisy pass rates. `--repeat` shows which cases are unstable, but there is no
+  confidence interval, and more tries of the same ten cases don't say how the prompt does on an
+  eleventh. The same noise affects `--baseline`: without `--repeat`, a case near its pass mark
+  can flip on a fresh sample and is reported like a real regression. In CI the response cache
+  usually starts empty, so every case is a fresh sample.
 - Costs are estimates from list prices in `pricing.py`. They ignore prompt caching discounts
   and batch pricing, and they include calls served from the local cache. If any call in a
   variant used a model that isn't in the price table, the variant's cost shows as `n/a` rather

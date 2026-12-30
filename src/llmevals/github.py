@@ -9,7 +9,14 @@ import os
 from pathlib import Path
 
 from llmevals.compare import Comparison, baseline_verdict
-from llmevals.report import gate_message, snippet, summary_table
+from llmevals.report import (
+    case_label,
+    gate_message,
+    run_size,
+    snippet,
+    summary_table,
+    unstable_message,
+)
 from llmevals.results import CaseResult, Run, summarize
 
 STEP_SUMMARY_ENV = "GITHUB_STEP_SUMMARY"
@@ -32,10 +39,11 @@ def failure_reason(result: CaseResult) -> str:
     return "; ".join(failed) or "failed"
 
 
-def _case_table(results: list[CaseResult], max_rows: int) -> list[str]:
+def _case_table(results: list[CaseResult], run: Run, max_rows: int) -> list[str]:
     lines = ["| variant | case | reason |", "| --- | --- | --- |"]
     for r in results[:max_rows]:
-        lines.append(f"| {_cell(r.variant)} | {_cell(r.case_id)} | {_cell(failure_reason(r))} |")
+        case = _cell(case_label(r, run))
+        lines.append(f"| {_cell(r.variant)} | {case} | {_cell(failure_reason(r))} |")
     if len(results) > max_rows:
         lines += ["", f"{len(results) - max_rows} more in report.html in the run folder."]
     return lines
@@ -51,22 +59,24 @@ def render_step_summary(
         f"## llm-evals: {meta.suite}",
         "",
         f"Run `{meta.run_id}` | model `{meta.model}` | provider `{meta.provider}` | "
-        f"{len(run.results)} cases in {meta.duration_s:.1f}s ({cache_hits} from cache)",
+        f"{run_size(run)} in {meta.duration_s:.1f}s ({cache_hits} from cache)",
         "",
         summary_table(summaries, meta.scorers),
         "",
         gate_message(summaries, meta.threshold),
     ]
+    if meta.repeat > 1:
+        lines += ["", unstable_message(run).splitlines()[0]]
     if comparison is not None:
         lines += ["", baseline_verdict(comparison)]
         if comparison.regressions:
-            lines += ["", *_case_table([c.after for c in comparison.regressions], max_rows)]
+            lines += ["", *_case_table([c.after for c in comparison.regressions], run, max_rows)]
 
     failures = [r for r in run.results if not r.passed]
     if failures:
         # The blank lines around the table are needed for GitHub to render it inside <details>.
         lines += ["", "<details>", f"<summary>Failing cases ({len(failures)})</summary>", ""]
-        lines += [*_case_table(failures, max_rows), "", "</details>"]
+        lines += [*_case_table(failures, run, max_rows), "", "</details>"]
     return "\n".join(lines) + "\n"
 
 

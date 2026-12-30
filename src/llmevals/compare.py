@@ -1,16 +1,26 @@
 from dataclasses import dataclass, field
 
 from llmevals.report import fmt_pct
-from llmevals.results import CaseResult, Run, summarize
+from llmevals.results import CaseResult, CaseTally, Run, summarize, tally
 
 
 @dataclass
 class Change:
-    before: CaseResult
-    after: CaseResult
+    old: CaseTally
+    new: CaseTally
+
+    @property
+    def before(self) -> CaseResult:
+        return self.old.typical
+
+    @property
+    def after(self) -> CaseResult:
+        return self.new.typical
 
     def describe(self) -> str:
         label = f"{self.after.variant} / {self.after.case_id}"
+        if len(self.old.tries) > 1 or len(self.new.tries) > 1:
+            label += f" (passed {self.new}, was {self.old})"
         if self.after.error:
             return f"{label}: {self.after.error}"
         if self.after.refusal_category:
@@ -37,10 +47,11 @@ class Comparison:
 
 
 def compare_runs(base: Run, head: Run) -> Comparison:
-    """Match cases by (variant, case id) and report the ones whose pass/fail flipped."""
+    """Match cases by (variant, case id) and report the ones whose pass/fail flipped. A case
+    that was tried more than once passes if more than half of its tries did."""
     comparison = Comparison(base, head)
-    before = {r.key: r for r in base.results}
-    after = {r.key: r for r in head.results}
+    before = tally(base.results)
+    after = tally(head.results)
     for key, new in after.items():
         old = before.get(key)
         if old is None:

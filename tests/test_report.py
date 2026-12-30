@@ -1,8 +1,9 @@
 import pytest
 from conftest import make_result, make_run
 
+from llmevals.github import render_step_summary
 from llmevals.pricing import estimate_cost
-from llmevals.report import render_html, render_markdown, write_reports
+from llmevals.report import render_html, render_markdown, unstable_message, write_reports
 from llmevals.results import failing_variants, load_run, percentile, summarize
 
 
@@ -70,3 +71,28 @@ def test_write_reports_and_reload(tmp_path):
     loaded = load_run(run.path)
     assert loaded.meta == run.meta
     assert loaded.results == run.results
+
+
+def test_repeated_runs_list_the_unstable_cases(tmp_path):
+    results = [
+        make_result("a", "steady", True, sample=1),
+        make_result("a", "steady", True, sample=2),
+        make_result("a", "shaky", True, sample=1),
+        make_result("a", "shaky", False, sample=2),
+    ]
+    run = make_run(tmp_path / "run", results)
+    assert unstable_message(run) == ""  # an ordinary run says nothing about it
+    run.meta.repeat = 2
+
+    assert unstable_message(run) == (
+        "Unstable: 1 of 2 cases passed on some tries and failed on others\n"
+        "  - a / shaky: passed 1 of 2"
+    )
+    markdown = render_markdown(run)
+    assert "2 cases x 2 tries" in markdown
+    assert "a / shaky: passed 1 of 2" in markdown
+    assert "### a / shaky (try 2)" in markdown
+    html = render_html(run)
+    assert "Unstable cases (1)" in html
+    assert "shaky (try 2)" in html
+    assert "Unstable: 1 of 2 cases" in render_step_summary(run)

@@ -4,7 +4,7 @@ from typing import Any
 
 from jinja2 import Environment, PackageLoader
 
-from llmevals.results import Run, VariantSummary, failing_variants, summarize
+from llmevals.results import CaseResult, Run, VariantSummary, failing_variants, summarize, tally
 
 SUMMARY_FILE = "summary.md"
 HTML_FILE = "report.html"
@@ -40,6 +40,37 @@ def gate_message(summaries: list[VariantSummary], threshold: float) -> str:
     return f"Gate: PASS - every variant at or above {threshold:.0%}"
 
 
+def run_size(run: Run) -> str:
+    cases = f"{len(tally(run.results))} cases"
+    return f"{cases} x {run.meta.repeat} tries" if run.meta.repeat > 1 else cases
+
+
+def case_label(result: CaseResult, run: Run) -> str:
+    return f"{result.case_id} (try {result.sample})" if run.meta.repeat > 1 else result.case_id
+
+
+def unstable_cases(run: Run) -> list[tuple[str, str]]:
+    """With --repeat, the cases that both passed and failed: (variant / case, "3 of 5")."""
+    return [
+        (f"{variant} / {case_id}", str(tries))
+        for (variant, case_id), tries in tally(run.results).items()
+        if tries.unstable
+    ]
+
+
+def unstable_message(run: Run) -> str:
+    """Empty if every case was only tried once."""
+    if run.meta.repeat == 1:
+        return ""
+    unstable = unstable_cases(run)
+    total = len(tally(run.results))
+    lines = [
+        f"Unstable: {len(unstable)} of {total} cases passed on some tries and failed on others"
+    ]
+    lines += [f"  - {name}: passed {passes}" for name, passes in unstable]
+    return "\n".join(lines)
+
+
 def summary_table(summaries: list[VariantSummary], scorers: list[str]) -> str:
     header = ["variant", "pass rate", *scorers, "errors", "refusals", "p50 ms", "p95 ms"]
     header += ["tokens in/out", "est. cost"]
@@ -61,18 +92,20 @@ def render_markdown(run: Run) -> str:
         f"# {meta.suite}",
         "",
         f"Run `{meta.run_id}` | model `{meta.model}` | provider `{meta.provider}` | "
-        f"effort `{meta.effort}` | {len(run.results)} cases in {meta.duration_s:.1f}s "
+        f"effort `{meta.effort}` | {run_size(run)} in {meta.duration_s:.1f}s "
         f"({cache_hits} from cache)",
         "",
         summary_table(summaries, meta.scorers),
         "",
         gate_message(summaries, meta.threshold),
     ]
+    if meta.repeat > 1:
+        lines += ["", unstable_message(run)]
     failures = [r for r in run.results if not r.passed]
     if failures:
         lines += ["", f"## Failing cases ({len(failures)})"]
     for r in failures:
-        lines += ["", f"### {r.variant} / {r.case_id}", ""]
+        lines += ["", f"### {r.variant} / {case_label(r, run)}", ""]
         lines.append(f"- expected: `{snippet(r.expected)}`")
         lines.append(f"- actual: `{snippet(r.output)}`")
         if r.error:
@@ -94,7 +127,9 @@ def render_html(run: Run) -> str:
         summaries=summaries,
         gate=gate_message(summaries, run.meta.threshold),
         gate_failed=bool(failing_variants(summaries, run.meta.threshold)),
-        failures=[r for r in run.results if not r.passed],
+        failures=[(case_label(r, run), r) for r in run.results if not r.passed],
+        size=run_size(run),
+        unstable=unstable_cases(run),
     )
 
 

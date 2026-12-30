@@ -265,3 +265,18 @@ def test_damaged_files_exit_2_and_are_named(write_yaml, run_cli, tmp_path, capsy
     suite.write_text(suite.read_text(), encoding="utf-16")  # what PowerShell's > writes
     assert run_cli("run", str(suite), "--provider", "fake") == 2
     assert "is not UTF-8 text" in capsys.readouterr().err
+
+
+def test_repeat_is_saved_with_the_run(write_yaml, run_cli, tmp_path, capsys):
+    suite = write_yaml(SUITE.replace("PATTERN", "[02468][.]$").replace("1.0", "0.0"))
+    assert run_cli("run", str(suite), "--provider", "fake", "--repeat", "4") == 0
+    printed = capsys.readouterr()
+    assert "24/24 tries" in printed.err
+    assert "Unstable: " in printed.out
+
+    [run_dir] = (tmp_path / "runs").iterdir()
+    run = load_run(run_dir)
+    assert run.meta.repeat == 4
+    assert [r.sample for r in run.results[:5]] == [1, 2, 3, 4, 1]
+    with pytest.raises(SystemExit):
+        run_cli("run", str(suite), "--provider", "fake", "--repeat", "0")

@@ -59,3 +59,27 @@ def test_baseline_gate_message(tmp_path):
     )
     same = baseline_gate_message(compare_runs(head, head))
     assert same == "Baseline: PASS - no regressions against head (2 cases compared)"
+
+
+def test_a_repeated_case_counts_as_passed_when_most_tries_passed(tmp_path):
+    def tries(case_id, *passed):
+        return [make_result("a", case_id, ok, sample=n) for n, ok in enumerate(passed, start=1)]
+
+    base = make_run(
+        tmp_path / "base",
+        [*tries("steady", 1, 1, 1), *tries("shaky", 1, 0, 1), *tries("broke", 0, 1, 1)],
+    )
+    head = make_run(
+        tmp_path / "head",
+        [*tries("steady", 1, 0, 1), *tries("shaky", 0, 1, 1), *tries("broke", 1, 0, 0)],
+    )
+    comparison = compare_runs(base, head)
+    assert comparison.unchanged == 2
+    [change] = comparison.regressions
+    assert change.describe() == (
+        "a / broke (passed 1 of 3, was 2 of 3): exact_match 1.00 -> 0.00 (r)"
+    )
+    # Half is not most, and a single try against several is fine.
+    single = make_run(tmp_path / "single", tries("steady", 1))
+    half = make_run(tmp_path / "half", tries("steady", 1, 0))
+    assert len(compare_runs(single, half).regressions) == 1

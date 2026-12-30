@@ -23,9 +23,14 @@ async def evaluate_case(
     scorers: list[tuple[ScorerSpec, Scorer]],
     provider: Provider,
     model: str,
+    sample: int = 1,
 ) -> CaseResult:
     result = CaseResult(
-        variant=variant.name, case_id=case.id, tags=case.tags, expected=case.expected
+        variant=variant.name,
+        case_id=case.id,
+        sample=sample,
+        tags=case.tags,
+        expected=case.expected,
     )
     system, prompt = variant.render(case.vars)
     request = Request(
@@ -34,6 +39,7 @@ async def evaluate_case(
         system=system,
         max_tokens=suite.max_tokens,
         effort=suite.effort,
+        sample=sample,
     )
     try:
         completion = await provider.complete(request)
@@ -82,6 +88,7 @@ async def run_suite(
     model: str,
     variants: list[str] | None = None,
     concurrency: int = 8,
+    repeat: int = 1,
     on_result: Callable[[CaseResult], None] | None = None,
 ) -> list[CaseResult]:
     selected = [v for v in suite.variants if not variants or v.name in variants]
@@ -90,11 +97,14 @@ async def run_suite(
     # total number of requests in flight, which is what rate limits care about.
     semaphore = asyncio.Semaphore(concurrency)
 
-    async def run_one(variant: Variant, case: Case) -> CaseResult:
+    async def run_one(variant: Variant, case: Case, sample: int) -> CaseResult:
         async with semaphore:
-            result = await evaluate_case(suite, variant, case, scorers, provider, model)
+            result = await evaluate_case(suite, variant, case, scorers, provider, model, sample)
         if on_result is not None:
             on_result(result)
         return result
 
-    return await asyncio.gather(*(run_one(v, c) for v in selected for c in suite.cases))
+    samples = range(1, repeat + 1)
+    return await asyncio.gather(
+        *(run_one(v, c, n) for v in selected for c in suite.cases for n in samples)
+    )

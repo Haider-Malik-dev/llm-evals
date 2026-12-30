@@ -1,12 +1,14 @@
 import asyncio
 import json
+from dataclasses import replace
 
 import pytest
 from conftest import make_suite
 
+from llmevals.cache import CachedProvider, ResponseCache
 from llmevals.pricing import estimate_cost
 from llmevals.provider import Completion, FakeProvider, ProviderError, Request
-from llmevals.results import summarize
+from llmevals.results import summarize, tally
 from llmevals.runner import run_suite
 from llmevals.scorers import ExactMatch
 
@@ -156,3 +158,40 @@ async def test_failed_calls_do_not_hide_the_cost_of_the_others():
     results = await run_suite(make_suite(), FakeProvider(flaky), model="claude-opus-5-5")
     [summary] = summarize(results, ["exact_match"])
     assert summary.cost_usd == results[0].cost_usd > 0
+
+
+async def test_repeat_asks_for_a_new_answer_each_time(tmp_path):
+    cache = ResponseCache(tmp_path / "cache.sqlite3")
+    replies = iter(["2", "4", "2", "?", "2", "4", "2"])
+    inner = FakeProvider(lambda request: next(replies))
+    provider = CachedProvider(inner, cache)
+    suite = make_suite()
+
+    results = await run_suite(suite, provider, model="m", repeat=3, concurrency=1)
+    assert [(r.case_id, r.sample, r.output) for r in results] == [
+        ("two", 1, "2"),
+        ("two", 2, "4"),
+        ("two", 3, "2"),
+        ("four", 1, "?"),
+        ("four", 2, "2"),
+        ("four", 3, "4"),
+    ]
+    assert str(tally(results)["plain", "two"]) == "2 of 3"
+    [summary] = summarize(results, ["exact_match"])
+    assert (summary.passed, summary.total) == (3, 6)
+
+    # Every try is cached by itself: a longer run only pays for the tries it adds.
+    again = await run_suite(
+        suite.model_copy(update={"cases": suite.cases[:1]}), provider, model="m", repeat=4
+    )
+    assert [r.output for r in again] == ["2", "4", "2", "2"]
+    assert len(inner.calls) == 7
+    cache.close()
+
+
+def test_the_first_try_keeps_the_cache_key_it_always_had():
+    # From before `sample` existed. A new key would make everyone pay for their cache again.
+    request = Request(model="m", prompt="p", system="s", max_tokens=5, effort="low")
+    key = "1e1257a9cbde0919303d2b11703ef03eaa452c9e6703cee9fadd4f6013a153be"
+    assert request.cache_key() == key
+    assert replace(request, sample=2).cache_key() != key

@@ -32,9 +32,13 @@ class Request:
     max_tokens: int = 4096
     effort: str = "medium"
     output_schema: dict[str, Any] | None = None
+    sample: int = 1  # not sent; a second try has to be a new answer, not the cached first one
 
     def cache_key(self) -> str:
-        payload = json.dumps(asdict(self), sort_keys=True, ensure_ascii=False)
+        parts = asdict(self)
+        if self.sample == 1:
+            del parts["sample"]  # the key that caches from before `--repeat` have
+        payload = json.dumps(parts, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

@@ -24,6 +24,7 @@ class ScoreResult(BaseModel):
 class CaseResult(BaseModel):
     variant: str
     case_id: str
+    sample: int = 1  # which try of `--repeat` this is
     tags: list[str] = Field(default_factory=list)
     expected: Any = None
     output: str = ""
@@ -55,6 +56,7 @@ class RunMeta(BaseModel):
     scorers: list[str]
     started_at: datetime
     duration_s: float
+    repeat: int = 1
 
 
 @dataclass
@@ -62,6 +64,40 @@ class Run:
     path: Path
     meta: RunMeta
     results: list[CaseResult]
+
+
+@dataclass
+class CaseTally:
+    """All tries of one case with one variant."""
+
+    tries: list[CaseResult]
+
+    @property
+    def passes(self) -> int:
+        return sum(r.passed for r in self.tries)
+
+    @property
+    def passed(self) -> bool:
+        return self.passes * 2 > len(self.tries)
+
+    @property
+    def unstable(self) -> bool:
+        return 0 < self.passes < len(self.tries)
+
+    @property
+    def typical(self) -> CaseResult:
+        """The first try that went the way most of them did."""
+        return next(r for r in self.tries if r.passed == self.passed)
+
+    def __str__(self) -> str:
+        return f"{self.passes} of {len(self.tries)}"
+
+
+def tally(results: list[CaseResult]) -> dict[tuple[str, str], CaseTally]:
+    cases: dict[tuple[str, str], CaseTally] = {}
+    for result in results:
+        cases.setdefault(result.key, CaseTally([])).tries.append(result)
+    return cases
 
 
 def save_run(path: Path, meta: RunMeta, results: list[CaseResult]) -> Run:

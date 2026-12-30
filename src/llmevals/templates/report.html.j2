@@ -33,6 +33,7 @@
 <p class="meta">
   Run <code>{{ meta.run_id }}</code> &middot; model <code>{{ meta.model }}</code> &middot;
   provider <code>{{ meta.provider }}</code> &middot; effort <code>{{ meta.effort }}</code> &middot;
+  {{ size }} &middot;
   started {{ meta.started_at.strftime("%Y-%m-%d %H:%M:%S") }} &middot; {{ "%.1f"|format(meta.duration_s) }}s
 </p>
 <p class="gate {{ 'fail' if gate_failed else 'pass' }}">{{ gate }}</p>
@@ -67,11 +68,26 @@
   </tbody>
 </table>
 
+{% if meta.repeat > 1 %}
+<h2>Unstable cases ({{ unstable|length }})</h2>
+{% if unstable %}
+<table>
+  <thead><tr><th>Case</th><th>Tries that passed</th></tr></thead>
+  <tbody>
+  {% for name, passes in unstable %}<tr><td>{{ name }}</td><td>{{ passes }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>None: every case went the same way on all {{ meta.repeat }} tries.</p>
+{% endif %}
+{% endif %}
+
 <h2>Failing cases ({{ failures|length }})</h2>
-{% for r in failures %}
+{% for label, r in failures %}
 <details>
   <summary>
-    <strong>{{ r.variant }}</strong> / {{ r.case_id }}
+    <strong>{{ r.variant }}</strong> / {{ label }}
     {% if r.tags %}<span class="meta">[{{ r.tags|join(", ") }}]</span>{% endif %}
     {% if r.error %}<span class="bad">error</span>{% elif r.refusal_category %}<span class="bad">refused</span>{% endif %}
   </summary>

@@ -19,7 +19,7 @@ from llmevals.compare import (
 from llmevals.config import Suite, SuiteError, load_suite
 from llmevals.github import write_step_summary
 from llmevals.provider import Provider, ProviderError, make_provider
-from llmevals.report import gate_message, summary_table, write_reports
+from llmevals.report import gate_message, summary_table, unstable_message, write_reports
 from llmevals.results import (
     CaseResult,
     Run,
@@ -103,6 +103,8 @@ def _print_summary(run: Run) -> int:
     print(summary_table(summaries, run.meta.scorers))
     print()
     print(gate_message(summaries, run.meta.threshold))
+    if unstable := unstable_message(run):
+        print(unstable)
     return EXIT_FAILED if failing_variants(summaries, run.meta.threshold) else EXIT_OK
 
 
@@ -146,13 +148,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     if cache is not None:
         provider = CachedProvider(provider, cache)
 
-    total = len(variants or suite.variants) * len(suite.cases)
+    total = len(variants or suite.variants) * len(suite.cases) * args.repeat
+    unit = "tries" if args.repeat > 1 else "cases"
     done = 0
 
     def show_progress(_: CaseResult) -> None:
         nonlocal done
         done += 1
-        print(f"\r{done}/{total} cases", end="", file=sys.stderr, flush=True)
+        print(f"\r{done}/{total} {unit}", end="", file=sys.stderr, flush=True)
 
     started = datetime.now()
     run_dir = _new_run_dir(args.out, suite.name, started)
@@ -165,6 +168,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 model=model,
                 variants=variants,
                 concurrency=args.concurrency,
+                repeat=args.repeat,
                 on_result=show_progress,
             )
         )
@@ -188,6 +192,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         scorers=[s.label for s in suite.scorers],
         started_at=started,
         duration_s=time.perf_counter() - clock,
+        repeat=args.repeat,
     )
     run = save_run(run_dir, meta, results)
     _, html_path = write_reports(run)
@@ -235,6 +240,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--cases", help="comma-separated case ids to run (default: all)")
     run.add_argument("--tags", help="run only the cases that have one of these tags")
     run.add_argument("--concurrency", type=_positive_int, default=8)
+    run.add_argument(
+        "--repeat",
+        type=_positive_int,
+        default=1,
+        metavar="N",
+        help="ask each case N times and list the ones that don't always go the same way",
+    )
     run.add_argument("--provider", choices=["claude", "fake"], default="claude")
     run.add_argument("--model", help="override the suite's model for this run")
     run.add_argument("--no-cache", action="store_true", help="always call the provider")
