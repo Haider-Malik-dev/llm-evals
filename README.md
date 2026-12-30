@@ -252,7 +252,8 @@ Regressions (5):
 
 Exit codes: `0` success, `1` a variant is below the suite threshold, a case regressed against
 `--baseline`, or `compare` found regressions with `--fail-on-regression`, `2` bad input such as
-an invalid suite file, an unknown variant or a baseline that is not a run folder.
+an invalid suite file, an unknown variant, a baseline that is not a run folder or is damaged, or
+an `--out` folder that can't be written to. These are all found before the first request.
 
 ### Gating CI
 

@@ -23,6 +23,7 @@ from llmevals.report import gate_message, summary_table, write_reports
 from llmevals.results import (
     CaseResult,
     Run,
+    RunFileError,
     RunMeta,
     failing_variants,
     load_run,
@@ -71,13 +72,22 @@ def _select_cases(suite: Suite, ids: list[str], tags: list[str]) -> Suite:
 
 
 def _new_run_dir(root: Path, suite_name: str, started: datetime) -> Path:
+    """Create the run's folder. Done before the first request, because finding out that `root`
+    can't be written to afterwards would throw away answers that are already paid for."""
     slug = re.sub(r"[^a-z0-9]+", "-", suite_name.lower()).strip("-") or "suite"
     base = root / f"{started:%Y%m%d-%H%M%S}-{slug}"
     path, n = base, 2
-    while path.exists():
-        path = base.with_name(f"{base.name}-{n}")
-        n += 1
-    return path
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        while True:
+            try:
+                path.mkdir()
+                return path
+            except FileExistsError:
+                path = base.with_name(f"{base.name}-{n}")
+                n += 1
+    except OSError as exc:
+        raise UsageError(f"cannot write runs to {root}: {exc.strerror}") from exc
 
 
 def _open_cache(path: Path) -> ResponseCache:
@@ -145,6 +155,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"\r{done}/{total} cases", end="", file=sys.stderr, flush=True)
 
     started = datetime.now()
+    run_dir = _new_run_dir(args.out, suite.name, started)
     clock = time.perf_counter()
     try:
         results = asyncio.run(
@@ -157,12 +168,14 @@ def cmd_run(args: argparse.Namespace) -> int:
                 on_result=show_progress,
             )
         )
+    except BaseException:
+        run_dir.rmdir()  # nothing is in it yet
+        raise
     finally:
         if cache is not None:
             cache.close()
     print(file=sys.stderr)
 
-    run_dir = _new_run_dir(args.out, suite.name, started)
     meta = RunMeta(
         run_id=run_dir.name,
         suite=suite.name,
@@ -256,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.handler(args)
-    except (SuiteError, UsageError, FileNotFoundError, ProviderError) as exc:
+    except (SuiteError, UsageError, RunFileError, FileNotFoundError, ProviderError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
 

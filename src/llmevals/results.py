@@ -4,10 +4,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 RESULTS_FILE = "results.jsonl"
 META_FILE = "run.json"
+
+
+class RunFileError(Exception):
+    """A file of an earlier run could not be read. The message names the file."""
 
 
 class ScoreResult(BaseModel):
@@ -73,9 +77,22 @@ def load_run(path: str | Path) -> Run:
     path = Path(path)
     if not (path / RESULTS_FILE).is_file() or not (path / META_FILE).is_file():
         raise FileNotFoundError(f"{path} does not look like a run directory")
-    meta = RunMeta.model_validate_json((path / META_FILE).read_text(encoding="utf-8"))
-    with (path / RESULTS_FILE).open(encoding="utf-8") as fh:
-        results = [CaseResult.model_validate_json(line) for line in fh if line.strip()]
+    reading = str(path / META_FILE)
+    try:
+        meta = RunMeta.model_validate_json((path / META_FILE).read_bytes())
+        results = []
+        with (path / RESULTS_FILE).open("rb") as fh:
+            for number, line in enumerate(fh, start=1):
+                reading = f"{path / RESULTS_FILE}, line {number}"
+                if line.strip():
+                    results.append(CaseResult.model_validate_json(line))
+    except ValidationError as exc:
+        error = exc.errors()[0]
+        where = ".".join(str(part) for part in error["loc"])
+        problem = f"{where}: {error['msg']}" if where else error["msg"]
+        raise RunFileError(f"{reading} is damaged: {problem}") from exc
+    except OSError as exc:
+        raise RunFileError(f"cannot read {reading}: {exc.strerror}") from exc
     return Run(path, meta, results)
 
 

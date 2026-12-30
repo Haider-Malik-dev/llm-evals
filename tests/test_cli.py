@@ -2,6 +2,7 @@ import pytest
 from conftest import make_result, make_run
 
 from llmevals.cli import main
+from llmevals.provider import FakeProvider
 from llmevals.results import load_run
 
 # The fake provider answers "Fake answer <n>.", so the regex decides whether the gate passes.
@@ -219,3 +220,48 @@ def test_baseline_gate_compares_only_the_selected_cases(write_yaml, run_cli, tmp
     args = ("run", str(suite), "--provider", "fake", "--cases", "one")
     assert run_cli(*args, "--baseline", str(base.path)) == 0
     assert "no regressions against baseline (2 cases compared)" in capsys.readouterr().out
+
+
+def test_an_unusable_out_folder_is_found_before_any_request(
+    write_yaml, tmp_path, capsys, monkeypatch
+):
+    # The folder used to be made after the run, so this ended in a traceback once every answer
+    # was paid for.
+    provider = FakeProvider()
+    monkeypatch.setattr("llmevals.cli.make_provider", lambda name: provider)
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    taken = tmp_path / "runs"
+    taken.write_text("a file, not a folder")
+    assert main(["run", str(suite), "--no-cache", "--out", str(taken)]) == 2
+    assert f"error: cannot write runs to {taken}" in capsys.readouterr().err
+    assert provider.calls == []
+
+
+def test_no_empty_run_folder_is_left_when_a_run_is_stopped(write_yaml, tmp_path, monkeypatch):
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("llmevals.cli.run_suite", stop)
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    with pytest.raises(KeyboardInterrupt):
+        main(["run", str(suite), "--provider", "fake", "--no-cache", "--out", f"{tmp_path}/runs"])
+    assert list((tmp_path / "runs").iterdir()) == []
+
+
+def test_damaged_files_exit_2_and_are_named(write_yaml, run_cli, tmp_path, capsys):
+    # Exit code 1 means a failed gate, which is what a traceback looks like to CI.
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    base = make_run(tmp_path / "base", [make_result("a", "one", True)])
+    results = base.path / "results.jsonl"
+    results.write_bytes(results.read_bytes() + b'{"variant": "a", "case_')
+    args = ("run", str(suite), "--provider", "fake", "--baseline", str(base.path))
+    assert run_cli(*args) == 2
+    assert f"error: {results}, line 2 is damaged" in capsys.readouterr().err
+
+    (base.path / "run.json").write_text("{}")
+    assert main(["compare", str(base.path), str(base.path)]) == 2
+    assert "run.json is damaged: run_id: Field required" in capsys.readouterr().err
+
+    suite.write_text(suite.read_text(), encoding="utf-16")  # what PowerShell's > writes
+    assert run_cli("run", str(suite), "--provider", "fake") == 2
+    assert "is not UTF-8 text" in capsys.readouterr().err

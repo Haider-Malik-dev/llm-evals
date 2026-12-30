@@ -182,6 +182,8 @@ def load_suite(path: str | Path) -> Suite:
         data = yaml.load(path.read_text(encoding="utf-8"), Loader=_SuiteLoader)
     except OSError as exc:
         raise SuiteError(f"cannot read {path}: {exc.strerror}") from exc
+    except UnicodeDecodeError as exc:
+        raise SuiteError(f"{path} is not UTF-8 text; save it as UTF-8 and try again") from exc
     except yaml.YAMLError as exc:
         raise SuiteError(f"{path}: invalid YAML\n{exc}") from exc
     if not isinstance(data, dict):
