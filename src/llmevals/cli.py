@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import re
+import sqlite3
 import sys
 import time
 from datetime import datetime
@@ -56,6 +57,14 @@ def _new_run_dir(root: Path, suite_name: str, started: datetime) -> Path:
     return path
 
 
+def _open_cache(path: Path) -> ResponseCache:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return ResponseCache(path)
+    except (OSError, sqlite3.Error) as exc:
+        raise UsageError(f"cannot use {path} as the response cache: {exc}") from exc
+
+
 def _print_summary(run: Run) -> int:
     summaries = summarize(run.results, run.meta.scorers)
     print(summary_table(summaries, run.meta.scorers))
@@ -99,7 +108,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     model = suite.resolve_model(args.model)
     provider: Provider = make_provider(args.provider)
-    cache = None if args.no_cache else ResponseCache(args.cache_path)
+    cache = None if args.no_cache else _open_cache(args.cache_path)
     if cache is not None:
         provider = CachedProvider(provider, cache)
 

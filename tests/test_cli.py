@@ -160,3 +160,20 @@ def test_bad_baseline_fails_before_any_request(write_yaml, run_cli, tmp_path, ca
     assert "shares no (variant, case id) pairs with this run" in err
     assert "variants: zzz" in err
     assert not (tmp_path / "runs").exists()
+
+
+def test_cache_path_in_a_new_folder_is_created(write_yaml, tmp_path):
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    cache_path = tmp_path / "new" / "folder" / "cache.db"
+    args = ["run", str(suite), "--provider", "fake", "--out", str(tmp_path / "runs")]
+    assert main([*args, "--cache-path", str(cache_path)]) == 0
+    assert cache_path.is_file()
+
+
+def test_cache_path_that_is_not_a_cache_exits_2(write_yaml, tmp_path, capsys):
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    args = ["run", str(suite), "--provider", "fake", "--out", str(tmp_path / "runs")]
+    for path in (tmp_path, suite):  # a folder, and a file that is not a database
+        assert main([*args, "--cache-path", str(path)]) == 2
+        assert f"error: cannot use {path} as the response cache" in capsys.readouterr().err
+    assert not (tmp_path / "runs").exists()
