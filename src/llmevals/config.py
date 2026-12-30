@@ -29,20 +29,37 @@ class _SuiteLoader(yaml.SafeLoader):
     YAML would turn 2026-03-04 into a date object, which never equals the string in a model's
     reply and can't be written to the JSON reports. PyYAML also follows YAML 1.1, where yes, no,
     on and off are booleans, so `expected: yes` could never match a model that answers "yes".
+    There 12:30 is 750 (a number in base 60), 01234 is 668 (in base 8), and +92 loses its plus,
+    which breaks times, postcodes, order numbers and phone numbers, in the prompt too.
     """
 
 
 _BOOL_TAG = "tag:yaml.org,2002:bool"
+_INT_TAG = "tag:yaml.org,2002:int"
+_FLOAT_TAG = "tag:yaml.org,2002:float"
 _SuiteLoader.yaml_implicit_resolvers = {
     first_char: [
         (tag, regex)
         for tag, regex in resolvers
-        if tag not in (_BOOL_TAG, "tag:yaml.org,2002:timestamp")
+        if tag not in (_BOOL_TAG, _INT_TAG, _FLOAT_TAG, "tag:yaml.org,2002:timestamp")
     ]
     for first_char, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
 }
 _SuiteLoader.add_implicit_resolver(
     _BOOL_TAG, re.compile("^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF")
+)
+_SuiteLoader.add_implicit_resolver(
+    _INT_TAG,
+    re.compile("^-?(?:0|[1-9][0-9_]*|0b[01_]+|0x[0-9a-fA-F_]+)$"),
+    list("-0123456789"),
+)
+_SuiteLoader.add_implicit_resolver(
+    _FLOAT_TAG,
+    re.compile(
+        r"^(?:(?:-?(?:0|[1-9][0-9_]*)\.[0-9_]*|\.[0-9][0-9_]*)(?:[eE][-+][0-9]+)?"
+        r"|-?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$"
+    ),
+    list("-.0123456789"),
 )
 
 

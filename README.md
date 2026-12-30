@@ -120,7 +120,9 @@ scorers:
 ```
 
 Dates don't need quotes: `2026-03-04` is read as text in `vars` and `expected`, so it compares
-equal to the same date in a model's reply. The same goes for `yes`, `no`, `on` and `off`. Only
+equal to the same date in a model's reply. So is a value that YAML would turn into another
+number: a time (`12:30` would be 750), a code with leading zeros (`01234` would be 668) or a phone
+number (`+15550100` would lose its plus). The same goes for `yes`, `no`, `on` and `off`. Only
 `true` and `false` are booleans, so use those for a variable that a template tests with `{% if %}`.
 
 A case passes when every scorer passes. A variant's pass rate is passed cases over all cases,

@@ -168,6 +168,34 @@ def test_unquoted_yes_and_no_stay_as_written(write_yaml):
     assert suite.variants[0].render(case.vars)[1] == "Translate: NO"
 
 
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        # Read as 750, 668, 7, 90.5 and 15550100, so no reply could match them.
+        ("12:30", "12:30"),
+        ("01234", "01234"),
+        ("007", "007"),
+        ("1:30.5", "1:30.5"),
+        ("+15550100", "+15550100"),
+        ("00.5", "00.5"),
+        # Still numbers.
+        ("0", 0),
+        ("-42", -42),
+        ("1_000", 1000),
+        ("0x1F", 31),
+        ("0.25", 0.25),
+        (".5", 0.5),
+        ("3.", 3.0),
+        ("1.5e+3", 1500.0),
+    ],
+)
+def test_times_codes_and_phone_numbers_stay_as_written(write_yaml, written, expected):
+    suite = load_suite(write_yaml(VALID.replace("text: hello", f"text: {written}")))
+    value = suite.cases[0].vars["text"]
+    assert value == expected
+    assert type(value) is type(expected)
+
+
 def test_scorer_switches_still_accept_yes_and_no(write_yaml):
     text = VALID.replace(
         "  - type: exact_match", "  - type: exact_match\n    params: {case_sensitive: SWITCH}"
