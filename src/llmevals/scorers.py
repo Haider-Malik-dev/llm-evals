@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import string
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field, fields
 from decimal import Decimal
@@ -42,14 +43,32 @@ class Scorer:
         return self.score(output, case)
 
 
-_PUNCTUATION = str.maketrans("", "", string.punctuation)
+# Curly quotes and the two hyphens that look like "-". A model picks these or the plain ones
+# as it likes, so a suite that says "can't" has to match both.
+_TYPOGRAPHIC = str.maketrans(
+    {**dict.fromkeys("\u2018\u2019\u02bc", "'"), **dict.fromkeys("\u201c\u201d", '"')}
+    | dict.fromkeys("\u2010\u2011", "-")
+)
+
+
+def _plain_quotes(text: str, wanted: str) -> str:
+    """`text` with plain quotes and hyphens, unless `wanted` asks for the typographic ones, as
+    in a check that a reply has no curly quotes."""
+    if wanted.translate(_TYPOGRAPHIC) != wanted:
+        return text
+    return text.translate(_TYPOGRAPHIC)
+
+
+def _is_punctuation(char: str) -> bool:
+    return char in string.punctuation or unicodedata.category(char).startswith("P")
 
 
 def normalise(text: str, case_sensitive: bool = False, strip_punctuation: bool = False) -> str:
+    text = unicodedata.normalize("NFC", text)  # an accent can be a character of its own
     if not case_sensitive:
         text = text.casefold()
     if strip_punctuation:
-        text = text.translate(_PUNCTUATION)
+        text = "".join(char for char in text if not _is_punctuation(char))
     return " ".join(text.split())
 
 
@@ -60,8 +79,10 @@ class ExactMatch(Scorer):
     strip_punctuation: bool = False
 
     def score(self, output: str, case: Case) -> Score:
+        wanted = str(case.expected)
+        output = _plain_quotes(output, wanted)
         actual = normalise(output, self.case_sensitive, self.strip_punctuation)
-        expected = normalise(str(case.expected), self.case_sensitive, self.strip_punctuation)
+        expected = normalise(wanted, self.case_sensitive, self.strip_punctuation)
         if actual == expected:
             return Score(1.0, "exact match")
         return Score(0.0, f"expected {expected!r}, got {actual[:80]!r}")
@@ -71,12 +92,22 @@ class ExactMatch(Scorer):
 Needle = str | int | float | bool
 
 
+def _occurs(needle: str, output: str, case_sensitive: bool) -> bool:
+    output = _plain_quotes(output, needle)
+    if needle and " ".join(needle.split()) == needle:
+        # Words with single spaces between them: a line break in the reply is a space too.
+        return normalise(needle, case_sensitive) in normalise(output, case_sensitive)
+    # The whitespace is part of the check, such as "\n" for a reply that has to be one line.
+    if not case_sensitive:
+        needle, output = needle.casefold(), output.casefold()
+    return needle in output
+
+
 def _find(output: str, needles: Any, case_sensitive: bool) -> tuple[list[str], list[str]]:
     if isinstance(needles, str) or not isinstance(needles, Iterable):
         needles = [needles]  # a single value, such as `expected: 42`
     needles = [str(n) for n in needles]
-    haystack = output if case_sensitive else output.casefold()
-    found = [n for n in needles if (n if case_sensitive else n.casefold()) in haystack]
+    found = [n for n in needles if _occurs(n, output, case_sensitive)]
     return found, [n for n in needles if n not in found]
 
 
@@ -165,8 +196,9 @@ class Regex(Scorer):
         captured = match.group(self.group)
         if captured is None:
             return Score(0.0, f"group {self.group!r} did not take part in the match")
-        actual = normalise(captured, self.case_sensitive)
-        expected = normalise(str(case.expected), self.case_sensitive)
+        wanted = str(case.expected)
+        actual = normalise(_plain_quotes(captured, wanted), self.case_sensitive)
+        expected = normalise(wanted, self.case_sensitive)
         if actual == expected:
             return Score(1.0, f"captured {captured[:60]!r}")
         return Score(0.0, f"captured {captured[:60]!r}, expected {str(case.expected)[:60]!r}")
@@ -262,7 +294,7 @@ class JsonFields(Scorer):
 
     def _equal(self, actual: Any, expected: Any) -> bool:
         if isinstance(actual, str) and isinstance(expected, str):
-            actual = normalise(actual, self.case_sensitive)
+            actual = normalise(_plain_quotes(actual, expected), self.case_sensitive)
             expected = normalise(expected, self.case_sensitive)
         return _same_json(actual, expected)
 

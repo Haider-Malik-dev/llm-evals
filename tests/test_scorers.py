@@ -351,3 +351,50 @@ async def test_llm_judge_bad_replies_score_zero(reply, reason):
     judge = build_scorer("llm_judge", {"rubric": "r"}, FakeProvider(lambda request: reply))
     result = await judge.ascore("output", case())
     assert result.value == 0.0 and reason in result.reason
+
+
+@pytest.mark.parametrize(
+    ("value", "output", "found"),
+    [
+        ("30 days", "Refunds take 30\ndays.", True),
+        ("New York", "in New\u00a0York", True),
+        ("I can't help", "Sorry, I can\u2019t help with that.", True),
+        ('the "Pro" plan', "On the \u201cPro\u201d plan", True),
+        ("sign-in", "the sign\u2011in page", True),
+        ("caf\u00e9", "the cafe\u0301 on the corner", True),
+        # Written on purpose, so not touched.
+        ("\n", "one line only", False),
+        ("\n", "two\nlines", True),
+        ("\n- ", "a list:\n- item", True),
+        ("  ", "single spaces here", False),
+        (" not", "notable", False),
+        ("\u201c", 'a "straight" quote', False),
+        ("\u201c", "a \u201ccurly\u201d quote", True),
+        ("", "anything", True),
+    ],
+)
+def test_words_are_found_however_they_are_typeset(value, output, found):
+    # A forbidden phrase got past not_contains if the reply wrapped in the middle of it.
+    assert score("contains", output, values=[value]).value == float(found)
+    assert score("not_contains", output, values=[value]).value == float(not found)
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("\u201cParis\u201d\u2026", "Paris"),
+        ("\u06c1\u0627\u06ba\u06d4", "\u06c1\u0627\u06ba"),  # an Urdu full stop
+        ("\u662f\u3002", "\u662f"),  # a Chinese one
+        ("It\u2019s $5!", "it's 5"),
+    ],
+)
+def test_strip_punctuation_covers_every_script(output, expected):
+    assert score("exact_match", output, expected, strip_punctuation=True).value == 1.0
+
+
+def test_curly_quotes_match_in_exact_match_json_fields_and_a_regex_group():
+    reply = "It\u2019s fine"
+    assert score("exact_match", reply, "It's fine").value == 1.0
+    assert score("json_fields", json.dumps({"note": reply}), {"note": "it's fine"}).value == 1.0
+    assert score("regex", f"Note: {reply}", "it's fine", pattern="Note: (.+)", group=1).value == 1.0
+    assert score("exact_match", "It's fine", reply).value == 0.0  # the suite asks for the curly one

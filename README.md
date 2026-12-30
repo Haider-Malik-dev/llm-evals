@@ -166,6 +166,15 @@ report next to a failing case.
 
 `pass_at` defaults to 1.0 for every scorer except `llm_judge` (0.75).
 
+**Text.** `exact_match`, `contains`, `not_contains`, `json_fields` and a `regex` group compare
+words, not typography. A line break counts as a space, so `as an AI language model` is found
+when the reply wraps in the middle of it. `can't` also matches a curly apostrophe, and an accent
+matches whether it is part of the letter or a character of its own. What you write on purpose
+still counts: a value with a line break, a tab, a double space or a space at either end is
+looked up as it is (`"\n"` in `not_contains` checks for a one-line reply), and so is a value
+with curly quotes in it. `strip_punctuation` covers the punctuation of every script, such as
+`…`, `”`, `؟` and `。`.
+
 **Regex options.** `fullmatch: true` requires the whole output, minus surrounding whitespace, to
 match, which is how you check that a classifier replied with the label and nothing else.
 `dotall: true` lets `.` cross newlines. `negate: true` turns the scorer into a check for
