@@ -174,7 +174,13 @@ def parse_json_output(output: str, allow_fence: bool = True) -> Any:
     fenced = _CODE_FENCE.match(text)
     if fenced and not allow_fence:
         raise json.JSONDecodeError("wrapped in a code fence (allow_fence is false)", text, 0)
-    return json.loads(fenced.group(1) if fenced else text)
+    body = fenced.group(1) if fenced else text
+
+    def reject(constant: str) -> None:
+        # json.loads accepts NaN and Infinity, but they aren't JSON and other parsers refuse them.
+        raise json.JSONDecodeError(f"{constant} is not JSON", body, body.find(constant))
+
+    return json.loads(body, parse_constant=reject)
 
 
 @dataclass

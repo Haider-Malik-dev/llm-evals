@@ -121,6 +121,16 @@ def test_json_valid_accepts_code_fences():
     assert score("json_valid", "{'a': 1}").value == 0.0
 
 
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_json_scorers_reject_constants_that_are_not_json(constant):
+    output = f'{{"a": {constant}}}'
+    result = score("json_valid", output)
+    assert result.value == 0.0
+    assert result.reason == f"invalid JSON: {constant} is not JSON at line 1 col 7"
+    assert score("json_schema", output, schema={"type": "object"}).value == 0.0
+    assert score("json_fields", output, {"a": 1}).reason == f"invalid JSON: {constant} is not JSON"
+
+
 @pytest.mark.parametrize(
     ("scorer_type", "params", "expected"),
     [
