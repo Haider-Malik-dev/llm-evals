@@ -47,6 +47,29 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _names(value: str | None) -> list[str]:
+    return [name.strip() for name in (value or "").split(",") if name.strip()]
+
+
+def _select_cases(suite: Suite, ids: list[str], tags: list[str]) -> Suite:
+    """The suite with only the cases that have one of `ids` and one of `tags`, where given."""
+    known_ids = {c.id for c in suite.cases}
+    known_tags = {tag for c in suite.cases for tag in c.tags}
+    if unknown := sorted(set(ids) - known_ids):
+        raise UsageError(f"unknown case(s): {', '.join(unknown)}")
+    if unknown := sorted(set(tags) - known_tags):
+        available = ", ".join(sorted(known_tags)) or "none"
+        raise UsageError(f"unknown tag(s): {', '.join(unknown)} (suite has: {available})")
+    cases = [
+        c
+        for c in suite.cases
+        if (not ids or c.id in ids) and (not tags or not set(tags).isdisjoint(c.tags))
+    ]
+    if not cases:
+        raise UsageError("no case matches both --cases and --tags")
+    return suite.model_copy(update={"cases": cases})
+
+
 def _new_run_dir(root: Path, suite_name: str, started: datetime) -> Path:
     slug = re.sub(r"[^a-z0-9]+", "-", suite_name.lower()).strip("-") or "suite"
     base = root / f"{started:%Y%m%d-%H%M%S}-{slug}"
@@ -99,11 +122,12 @@ def _load_baseline(path: Path, suite: Suite, variants: list[str]) -> Run:
 
 def cmd_run(args: argparse.Namespace) -> int:
     suite = load_suite(args.suite)
-    variants = [v.strip() for v in args.variants.split(",") if v.strip()] if args.variants else []
+    variants = _names(args.variants)
     unknown = sorted(set(variants) - {v.name for v in suite.variants})
     if unknown:
         known = ", ".join(v.name for v in suite.variants)
         raise SuiteError(f"unknown variant(s): {', '.join(unknown)} (suite has: {known})")
+    suite = _select_cases(suite, _names(args.cases), _names(args.tags))
     baseline = _load_baseline(args.baseline, suite, variants) if args.baseline else None
 
     model = suite.resolve_model(args.model)
@@ -195,6 +219,8 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="run a suite and write results under runs/")
     run.add_argument("suite", type=Path, help="path to a suite YAML file")
     run.add_argument("--variants", help="comma-separated variant names (default: all)")
+    run.add_argument("--cases", help="comma-separated case ids to run (default: all)")
+    run.add_argument("--tags", help="run only the cases that have one of these tags")
     run.add_argument("--concurrency", type=_positive_int, default=8)
     run.add_argument("--provider", choices=["claude", "fake"], default="claude")
     run.add_argument("--model", help="override the suite's model for this run")

@@ -177,3 +177,45 @@ def test_cache_path_that_is_not_a_cache_exits_2(write_yaml, tmp_path, capsys):
         assert main([*args, "--cache-path", str(path)]) == 2
         assert f"error: cannot use {path} as the response cache" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
+
+
+TAGGED = SUITE.replace("id: one,", "id: one, tags: [easy],").replace(
+    "id: two,", "id: two, tags: [hard, long],"
+)
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        (["--cases", "three,one"], ["one", "three"]),
+        (["--tags", "hard,easy"], ["one", "two"]),
+        (["--tags", "long", "--cases", "one,two"], ["two"]),
+    ],
+)
+def test_run_only_some_cases(write_yaml, run_cli, tmp_path, flags, expected):
+    suite = write_yaml(TAGGED.replace("PATTERN", "Fake"))
+    assert run_cli("run", str(suite), "--provider", "fake", "--variants", "a", *flags) == 0
+    [run_dir] = (tmp_path / "runs").iterdir()
+    assert [r.case_id for r in load_run(run_dir).results] == expected
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        (["--cases", "one,nope"], "unknown case(s): nope"),
+        (["--tags", "nope"], "unknown tag(s): nope (suite has: easy, hard, long)"),
+        (["--tags", "easy", "--cases", "two"], "no case matches both --cases and --tags"),
+    ],
+)
+def test_a_selection_that_makes_no_sense_exits_2(write_yaml, run_cli, capsys, flags, message):
+    suite = write_yaml(TAGGED.replace("PATTERN", "Fake"))
+    assert run_cli("run", str(suite), "--provider", "fake", *flags) == 2
+    assert message in capsys.readouterr().err
+
+
+def test_baseline_gate_compares_only_the_selected_cases(write_yaml, run_cli, tmp_path, capsys):
+    base = baseline_run(tmp_path, passed=True)
+    suite = write_yaml(TAGGED.replace("PATTERN", "Fake"))
+    args = ("run", str(suite), "--provider", "fake", "--cases", "one")
+    assert run_cli(*args, "--baseline", str(base.path)) == 0
+    assert "no regressions against baseline (2 cases compared)" in capsys.readouterr().out

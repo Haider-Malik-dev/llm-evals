@@ -105,7 +105,7 @@ variants:                           # prompt variants to compare; Jinja2 templat
 
 cases:
   - id: double-charge               # unique, used to match cases across runs
-    tags: [billing]                 # optional, shown in the HTML report
+    tags: [billing]                 # optional, for `run --tags` and shown in the HTML report
     vars: {ticket: "I was charged twice for March."}
     expected: {category: billing, priority: high}   # any YAML value; scorers decide how to use it
 
@@ -198,7 +198,8 @@ and are skipped without them.
 ## CLI
 
 ```text
-llm-evals run SUITE [--variants a,b] [--concurrency 8] [--provider claude|fake]
+llm-evals run SUITE [--variants a,b] [--cases id,id] [--tags tag,tag]
+                    [--concurrency 8] [--provider claude|fake]
                     [--model NAME] [--no-cache] [--cache-path PATH] [--out runs]
                     [--baseline RUN_DIR]
 llm-evals report RUN_DIR
@@ -209,6 +210,9 @@ llm-evals compare BASE_RUN HEAD_RUN [--fail-on-regression]
   `report.html` into `runs/<timestamp>-<suite>/`. With `--baseline RUN_DIR` it also compares
   the new run with that earlier run and fails if any case that passed there fails now (see
   "Gating CI" below).
+- `run --cases` and `run --tags` run part of a suite, for example the one case you are fixing:
+  `llm-evals run suites/ticket_triage.yaml --variants with_rubric --cases sso-changed`. With both,
+  a case has to match both. The threshold then applies to the selected cases only.
 - `report` rebuilds the Markdown and HTML from an existing run, for example after changing the
   report template.
 - `compare` matches cases by variant and case id and lists the ones that flipped between pass
