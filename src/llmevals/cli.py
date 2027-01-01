@@ -179,6 +179,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         if cache is not None:
             cache.close()
     print(file=sys.stderr)
+    if isinstance(provider, CachedProvider) and provider.not_kept:
+        print(
+            f"warning: {provider.not_kept} answer(s) could not be kept in {args.cache_path} "
+            f"({provider.problem}), so the next run asks for them again",
+            file=sys.stderr,
+        )
 
     meta = RunMeta(
         run_id=run_dir.name,

@@ -442,7 +442,9 @@ left at the model default; `effort` is the only cost/quality dial.
   than a partial sum. When a fallback model serves a request, the whole call is priced at that
   model's rate rather than split per iteration using `usage.iterations`.
 - The cache never expires. Delete `.llmevals-cache.sqlite3` to reset it. Two identical requests
-  in flight at the same moment will both miss.
+  in flight at the same moment will both miss. When an answer can't be written to it, because
+  another run holds the file or the disk is full, the case is still scored and a warning says how
+  many answers the next run has to pay for again.
 - `compare` and `--baseline` match by variant name and case id, so renaming a case shows up as
   one removed and one added, and the renamed case is not gated until the baseline is refreshed.
 - The baseline gate uses the pass/fail recorded when the baseline ran. After changing a scorer

@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 from conftest import make_result, make_run
 
@@ -169,6 +171,19 @@ def test_cache_path_in_a_new_folder_is_created(write_yaml, tmp_path):
     args = ["run", str(suite), "--provider", "fake", "--out", str(tmp_path / "runs")]
     assert main([*args, "--cache-path", str(cache_path)]) == 0
     assert cache_path.is_file()
+
+
+def test_answers_that_could_not_be_cached_are_counted(
+    write_yaml, run_cli, tmp_path, monkeypatch, capsys
+):
+    def full(self, key, completion):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr("llmevals.cache.ResponseCache.put", full)
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    assert run_cli("run", str(suite), "--provider", "fake") == 0
+    err = capsys.readouterr().err
+    assert "6 answer(s) could not be kept in" in err and "database or disk is full" in err
 
 
 def test_cache_path_that_is_not_a_cache_exits_2(write_yaml, tmp_path, capsys):

@@ -1,3 +1,5 @@
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 
 import pytest
@@ -59,6 +61,28 @@ async def test_cache_persists_across_instances(tmp_path):
     result = await CachedProvider(inner, reopened).complete(REQUEST)
     reopened.close()
     assert result.text == "kept" and result.cached and inner.calls == []
+
+
+async def test_an_answer_survives_a_cache_that_another_program_holds(cache):
+    cache._db.execute("PRAGMA busy_timeout = 10")  # the default waits for five seconds
+    provider = CachedProvider(FakeProvider(lambda r: "4"), cache)
+    with closing(sqlite3.connect(cache.path, isolation_level=None)) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        assert (await provider.complete(REQUEST)).text == "4"
+        other.execute("ROLLBACK")
+    assert provider.not_kept == 1 and "locked" in str(provider.problem)
+
+    await provider.complete(REQUEST)  # nothing is left open, so the next answer is kept
+    assert (await provider.complete(REQUEST)).cached
+    assert provider.not_kept == 1
+
+
+async def test_an_entry_it_cannot_read_is_asked_for_again(cache):
+    provider = CachedProvider(FakeProvider(lambda r: "4"), cache)
+    await provider.complete(REQUEST)
+    cache._db.execute("""UPDATE responses SET completion = '{"answer": "4"}'""")
+    assert not (await provider.complete(REQUEST)).cached
+    assert (await provider.complete(REQUEST)).cached
 
 
 async def test_entries_are_namespaced_by_provider(cache):
