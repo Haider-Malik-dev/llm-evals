@@ -35,6 +35,7 @@ from llmevals.runner import run_suite
 EXIT_OK = 0
 EXIT_FAILED = 1  # a gate failed, or regressions found with --fail-on-regression
 EXIT_USAGE = 2
+EXIT_STOPPED = 130  # what a shell reports for a program ended by Ctrl+C
 
 
 class UsageError(Exception):
@@ -172,6 +173,13 @@ def cmd_run(args: argparse.Namespace) -> int:
                 on_result=show_progress,
             )
         )
+    except KeyboardInterrupt:
+        run_dir.rmdir()
+        kept = "They were not kept (--no-cache)."
+        if cache is not None:
+            kept = f"They are in {args.cache_path}, so the same command goes on from there."
+        print(f"\nstopped with {done} of {total} {unit} done. {kept}", file=sys.stderr)
+        return EXIT_STOPPED
     except BaseException:
         run_dir.rmdir()  # nothing is in it yet
         raise

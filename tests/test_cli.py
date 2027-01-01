@@ -258,9 +258,27 @@ def test_no_empty_run_folder_is_left_when_a_run_is_stopped(write_yaml, tmp_path,
 
     monkeypatch.setattr("llmevals.cli.run_suite", stop)
     suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
-    with pytest.raises(KeyboardInterrupt):
-        main(["run", str(suite), "--provider", "fake", "--no-cache", "--out", f"{tmp_path}/runs"])
+    args = ["run", str(suite), "--provider", "fake", "--no-cache", "--out", f"{tmp_path}/runs"]
+    assert main(args) == 130
     assert list((tmp_path / "runs").iterdir()) == []
+
+
+def test_a_stopped_run_goes_on_from_the_cache(write_yaml, run_cli, tmp_path, monkeypatch, capsys):
+    def stop_at_the_third(request):
+        if len(provider.calls) == 3:
+            raise KeyboardInterrupt
+        return "Fake answer 1."
+
+    provider = FakeProvider(stop_at_the_third)
+    monkeypatch.setattr("llmevals.cli.make_provider", lambda name: provider)
+    suite = write_yaml(SUITE.replace("PATTERN", "Fake"))
+    assert run_cli("run", str(suite), "--concurrency", "1") == 130
+    err = capsys.readouterr().err
+    assert "stopped with 2 of 6 cases done. They are in" in err and "Traceback" not in err
+
+    assert run_cli("run", str(suite), "--concurrency", "1") == 0
+    [run_dir] = (tmp_path / "runs").iterdir()
+    assert sum(r.cached for r in load_run(run_dir).results) == 2
 
 
 def test_damaged_files_exit_2_and_are_named(write_yaml, run_cli, tmp_path, capsys):
