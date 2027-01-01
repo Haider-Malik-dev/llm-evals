@@ -196,6 +196,27 @@ def test_times_codes_and_phone_numbers_stay_as_written(write_yaml, written, expe
     assert type(value) is type(expected)
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("    expected: bonjour\n", "    expected: bonjour\n    expected: salut\n", "'expected'"),
+        ("cases:\n", "cases:\n  - {id: lost, expected: x}\ncases:\n", "'cases'"),
+        ("    expected: bonjour\n", "    expected: {a: 1, b: 2, a: 3}\n", "'a'"),
+    ],
+)
+def test_a_key_given_twice_is_refused(write_yaml, old, new, message):
+    # YAML takes the last one, so the cases of the first list were never run.
+    with pytest.raises(SuiteError, match=rf"{message} is given twice, on lines \d+ and \d+"):
+        load_suite(write_yaml(VALID.replace(old, new)))
+
+
+def test_a_merged_key_can_be_changed(write_yaml):
+    first = VALID.replace("    expected: bonjour\n", "    expected: &a {x: 1, y: 2}\n")
+    second = "  - {id: two, vars: {language: F, text: b}, expected: {<<: *a, x: 3}}\n"
+    suite = load_suite(write_yaml(first.replace("scorers:\n", second + "scorers:\n")))
+    assert suite.cases[1].expected == {"x": 3, "y": 2}
+
+
 def test_scorer_switches_still_accept_yes_and_no(write_yaml):
     text = VALID.replace(
         "  - type: exact_match", "  - type: exact_match\n    params: {case_sensitive: SWITCH}"

@@ -24,7 +24,10 @@ _jinja = SandboxedEnvironment(undefined=StrictUndefined, autoescape=False)
 
 
 class _SuiteLoader(yaml.SafeLoader):
-    """Keeps some unquoted values as the text they look like.
+    """Refuses a key that is given twice, and keeps some unquoted values as the text they look like.
+
+    Plain YAML takes the last of two equal keys without a word, so a second `cases:` or `expected:`
+    would hide the first.
 
     YAML would turn 2026-03-04 into a date object, which never equals the string in a model's
     reply and can't be written to the JSON reports. PyYAML also follows YAML 1.1, where yes, no,
@@ -32,6 +35,20 @@ class _SuiteLoader(yaml.SafeLoader):
     There 12:30 is 750 (a number in base 60), 01234 is 668 (in base 8), and +92 loses its plus,
     which breaks times, postcodes, order numbers and phone numbers, in the prompt too.
     """
+
+    def compose_mapping_node(self, anchor: str | None) -> yaml.MappingNode:
+        node = super().compose_mapping_node(anchor)
+        lines: dict[str, int] = {}
+        for key, _ in node.value:
+            if isinstance(key, yaml.ScalarNode) and key.value != "<<":
+                line = key.start_mark.line + 1
+                if key.value in lines:
+                    where = f"on lines {lines[key.value]} and {line}"
+                    raise yaml.composer.ComposerError(
+                        problem=f"'{key.value}' is given twice, {where}"
+                    )
+                lines[key.value] = line
+        return node
 
 
 _BOOL_TAG = "tag:yaml.org,2002:bool"
