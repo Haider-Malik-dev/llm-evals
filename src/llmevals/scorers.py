@@ -103,10 +103,20 @@ def _occurs(needle: str, output: str, case_sensitive: bool) -> bool:
     return needle in output
 
 
+def _needles(values: Any) -> list[str]:
+    if isinstance(values, str) or not isinstance(values, Iterable):
+        values = [values]  # a single value, such as `expected: 42`
+    return [str(value) for value in values]
+
+
+def _nothing_to_find(values: Any) -> bool:
+    """Whether the check is pointless: no values, or an empty text, which is in every reply."""
+    needles = _needles(values)
+    return not needles or "" in needles
+
+
 def _find(output: str, needles: Any, case_sensitive: bool) -> tuple[list[str], list[str]]:
-    if isinstance(needles, str) or not isinstance(needles, Iterable):
-        needles = [needles]  # a single value, such as `expected: 42`
-    needles = [str(n) for n in needles]
+    needles = _needles(needles)
     found = [n for n in needles if _occurs(n, output, case_sensitive)]
     return found, [n for n in needles if n not in found]
 
@@ -118,9 +128,18 @@ class Contains(Scorer):
     values: list[Needle] | Needle | None = None
     case_sensitive: bool = False
 
+    def __post_init__(self) -> None:
+        if self.values is not None and _nothing_to_find(self.values):
+            raise ValueError("contains: 'values' is empty or has an empty text in it")
+
     @property
     def requires_expected(self) -> bool:  # type: ignore[override]
         return self.values is None
+
+    def expected_problem(self, expected: Any) -> str | None:
+        if self.values is None and _nothing_to_find(expected):
+            return "'expected' is empty or has an empty text in it, so every reply would pass"
+        return None
 
     def score(self, output: str, case: Case) -> Score:
         needles = self.values if self.values is not None else case.expected
@@ -133,6 +152,10 @@ class Contains(Scorer):
 class NotContains(Scorer):
     values: list[Needle] | Needle
     case_sensitive: bool = False
+
+    def __post_init__(self) -> None:
+        if _nothing_to_find(self.values):
+            raise ValueError("not_contains: 'values' is empty or has an empty text in it")
 
     def score(self, output: str, case: Case) -> Score:
         found, _ = _find(output, self.values, self.case_sensitive)
@@ -295,7 +318,12 @@ class JsonFields(Scorer):
     allow_fence: bool = True
 
     def expected_problem(self, expected: Any) -> str | None:
-        return None if isinstance(expected, dict) else "'expected' has to be a mapping of fields"
+        if not isinstance(expected, dict):
+            return "'expected' has to be a mapping of fields"
+        if not (self.fields or expected):
+            return "'expected' has no fields, so every JSON object would pass"
+        unknown = [name for name in self.fields or [] if name not in expected]
+        return f"'fields' has {', '.join(unknown)}, 'expected' has not" if unknown else None
 
     def score(self, output: str, case: Case) -> Score:
         expected = case.expected

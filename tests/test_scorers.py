@@ -370,7 +370,6 @@ async def test_llm_judge_bad_replies_score_zero(reply, reason):
         (" not", "notable", False),
         ("\u201c", 'a "straight" quote', False),
         ("\u201c", "a \u201ccurly\u201d quote", True),
-        ("", "anything", True),
     ],
 )
 def test_words_are_found_however_they_are_typeset(value, output, found):

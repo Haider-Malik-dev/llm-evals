@@ -120,6 +120,9 @@ def test_scorer_params_accept_the_documented_forms():
     ("scorer", "expected", "message"),
     [
         ("json_fields", "billing", "has to be a mapping"),
+        ("json_fields", {}, "every JSON object would pass"),
+        ("contains", [], "every reply would pass"),
+        ("contains", "", "every reply would pass"),
         ("numeric", "about twelve", "has to be a number, got 'about twelve'"),
         ("numeric", True, "has to be a number, got True"),
     ],
@@ -128,6 +131,20 @@ def test_expected_a_scorer_cannot_use_is_a_load_error(scorer, expected, message)
     cases = [{"id": "a", "vars": {"q": "1"}, "expected": expected}]
     with pytest.raises(ValueError, match=f"scorer '{scorer}', case 'a': .*{message}"):
         make_suite(cases=cases, scorers=[{"type": scorer}])
+
+
+@pytest.mark.parametrize("values", [[], "", ["Paris", ""]])
+@pytest.mark.parametrize("scorer", ["contains", "not_contains"])
+def test_looking_for_nothing_is_a_load_error(scorer, values):
+    with pytest.raises(ValueError, match=f"{scorer}: 'values' is empty or has an empty text in it"):
+        make_suite(scorers=[{"type": scorer, "params": {"values": values}}])
+
+
+def test_a_field_that_expected_does_not_have_is_a_load_error():
+    scorer = {"type": "json_fields", "params": {"fields": ["team", "prioritty"]}}
+    cases = [{"id": "a", "vars": {"q": "1"}, "expected": {"team": "billing", "priority": "high"}}]
+    with pytest.raises(ValueError, match="'fields' has prioritty, 'expected' has not"):
+        make_suite(cases=cases, scorers=[scorer])
 
 
 def test_unreadable_or_malformed_files(write_yaml, tmp_path):

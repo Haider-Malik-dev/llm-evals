@@ -131,11 +131,12 @@ so errors and refusals count as failures rather than being dropped.
 Templates run in Jinja's sandbox: loops, conditions and filters work, but a template can't reach
 Python's internals. A suite file that tries is refused when it loads.
 
-The loader catches the mistakes that would otherwise surface halfway through a paid run:
-unknown keys, a key given twice, duplicate ids, a template referencing a variable a case does not define, a
-scorer option of the wrong type, an invalid regex or JSON schema, a scorer that needs
-`expected` on a case that has none or can't use the one it has, and `temperature` / `top_p` /
-`top_k` (current Claude models reject them; `effort` is the knob).
+The loader catches the mistakes that would otherwise surface halfway through a paid run: unknown
+keys, a key given twice, duplicate ids, a template referencing a variable a case does not
+define, a scorer option of the wrong type, an invalid regex or JSON schema, a scorer that needs
+`expected` on a case that has none or can't use the one it has, a check that every reply would
+pass (such as `contains` with an empty list), and `temperature` / `top_p` / `top_k` (current
+Claude models reject them; `effort` is the knob).
 
 ```text
 $ llm-evals run broken.yaml
